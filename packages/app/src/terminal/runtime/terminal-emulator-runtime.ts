@@ -20,6 +20,7 @@ import {
   mergeTerminalModifiers,
   normalizeDomTerminalKey,
   normalizeTerminalTransportKey,
+  resolveMacTerminalKeySequence,
   shouldInterceptDomTerminalKey,
 } from "@/utils/terminal-keys";
 import { renderTerminalSnapshotToAnsi } from "./terminal-snapshot";
@@ -40,6 +41,8 @@ export interface TerminalEmulatorRuntimeMountInput {
   theme: ITheme;
   fontFamily?: string;
   fontSize?: number;
+  /** Platform override for the macOS arrow-key layer; defaults to UA detection. */
+  isMac?: boolean;
 }
 
 export interface TerminalEmulatorRuntimeCallbacks {
@@ -217,6 +220,53 @@ export class TerminalEmulatorRuntime {
 
   getInputModeState(): TerminalInputModeState {
     return this.inputModeTracker.getState();
+  }
+
+  // macOS owns Cmd/Option chords (arrows, Delete) at the terminal-emulator layer;
+  // xterm.js encodes none of them. See resolveMacTerminalKeySequence for the mapping.
+  private dispatchMacKey(terminal: Terminal, event: KeyboardEvent): boolean {
+    const sequence = resolveMacTerminalKeySequence({
+      key: normalizeDomTerminalKey(event.key) ?? event.key,
+      ctrlKey: event.ctrlKey,
+      shiftKey: event.shiftKey,
+      altKey: event.altKey,
+      metaKey: event.metaKey,
+      applicationCursorKeys: this.inputModeTracker.getState().applicationCursorKeys,
+    });
+    if (sequence === null) {
+      return false;
+    }
+
+    event.preventDefault();
+    event.stopPropagation();
+    terminal.input(sequence, true);
+    return true;
+  }
+
+  // Non-mac Ctrl+C/Ctrl+V. Returning false consumes the key so xterm never also
+  // sends SIGINT or the literal control byte.
+  private dispatchNonMacClipboardKey(terminal: Terminal, event: KeyboardEvent): boolean {
+    const key = event.key.toLowerCase();
+
+    // Ctrl+C: copy selection to clipboard if text is selected, otherwise let xterm send SIGINT
+    if (key === "c" && terminal.hasSelection()) {
+      void navigator.clipboard.writeText(terminal.getSelection());
+      return false;
+    }
+
+    // Ctrl+V: paste from clipboard into terminal
+    if (key === "v") {
+      event.preventDefault();
+      void navigator.clipboard.readText().then((text) => {
+        if (text) {
+          terminal.paste(text);
+        }
+        return;
+      });
+      return false;
+    }
+
+    return true;
   }
 
   mount(input: TerminalEmulatorRuntimeMountInput): void {
@@ -418,28 +468,14 @@ export class TerminalEmulatorRuntime {
         return true;
       }
 
+      if (input.isMac ?? isMac) {
+        if (this.dispatchMacKey(terminal, event)) {
+          return false;
+        }
+      }
+
       if (!isMac && event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey) {
-        const key = event.key.toLowerCase();
-
-        // Ctrl+C: copy selection to clipboard if text is selected, otherwise let xterm send SIGINT
-        if (key === "c" && terminal.hasSelection()) {
-          void navigator.clipboard.writeText(terminal.getSelection());
-          return false;
-        }
-
-        // Ctrl+V: paste from clipboard into terminal
-        if (key === "v") {
-          event.preventDefault();
-          void navigator.clipboard.readText().then((text) => {
-            if (text) {
-              terminal.paste(text);
-            }
-            return;
-          });
-          return false;
-        }
-
-        return true;
+        return this.dispatchNonMacClipboardKey(terminal, event);
       }
 
       const normalizedKey = normalizeDomTerminalKey(event.key);

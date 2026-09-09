@@ -7,6 +7,7 @@ import {
   mergeTerminalModifiers,
   normalizeDomTerminalKey,
   normalizeTerminalTransportKey,
+  resolveMacTerminalKeySequence,
   resolvePendingModifierDataInput,
   shouldInterceptDomTerminalKey,
 } from "./terminal-keys";
@@ -349,5 +350,90 @@ describe("terminal key helpers", () => {
       mode: "raw",
       clearPendingModifiers: false,
     });
+  });
+});
+
+describe("resolveMacTerminalKeySequence", () => {
+  const arrows = (
+    over: Partial<{ ctrl: boolean; shift: boolean; alt: boolean; meta: boolean }>,
+  ) => ({
+    ctrlKey: over.ctrl ?? false,
+    shiftKey: over.shift ?? false,
+    altKey: over.alt ?? false,
+    metaKey: over.meta ?? false,
+  });
+
+  it("maps bare Cmd arrows to readline line navigation", () => {
+    expect(resolveMacTerminalKeySequence({ key: "ArrowLeft", ...arrows({ meta: true }) })).toBe(
+      "\x01",
+    );
+    expect(resolveMacTerminalKeySequence({ key: "ArrowRight", ...arrows({ meta: true }) })).toBe(
+      "\x05",
+    );
+  });
+
+  it("maps Cmd up/down to plain arrows so shells see history motion", () => {
+    expect(resolveMacTerminalKeySequence({ key: "ArrowUp", ...arrows({ meta: true }) })).toBe(
+      "\x1b[A",
+    );
+    expect(resolveMacTerminalKeySequence({ key: "ArrowDown", ...arrows({ meta: true }) })).toBe(
+      "\x1b[B",
+    );
+  });
+
+  it("honours application cursor keys for Cmd up/down", () => {
+    expect(
+      resolveMacTerminalKeySequence({
+        key: "ArrowUp",
+        ...arrows({ meta: true }),
+        applicationCursorKeys: true,
+      }),
+    ).toBe("\x1bOA");
+  });
+
+  it("maps Option arrows to Meta-letter word motions", () => {
+    expect(resolveMacTerminalKeySequence({ key: "ArrowLeft", ...arrows({ alt: true }) })).toBe(
+      "\x1bb",
+    );
+    expect(resolveMacTerminalKeySequence({ key: "ArrowRight", ...arrows({ alt: true }) })).toBe(
+      "\x1bf",
+    );
+  });
+
+  it("maps Cmd+Delete to Ctrl-U kill-line, matching macOS line editors", () => {
+    // xterm alone sends a plain \x7f here, deleting one character.
+    expect(resolveMacTerminalKeySequence({ key: "Backspace", ...arrows({ meta: true }) })).toBe(
+      "\x15",
+    );
+    // Forward delete under the same intent.
+    expect(resolveMacTerminalKeySequence({ key: "Delete", ...arrows({ meta: true }) })).toBe(
+      "\x15",
+    );
+    // Cmd+Shift+Delete stays unclaimed for apps that bind it.
+    expect(
+      resolveMacTerminalKeySequence({ key: "Backspace", ...arrows({ meta: true, shift: true }) }),
+    ).toBeNull();
+  });
+
+  it("leaves unmodified and combo'd arrows to the existing paths", () => {
+    expect(resolveMacTerminalKeySequence({ key: "ArrowLeft", ...arrows({}) })).toBeNull();
+    // Cmd+Shift+Left stays available for app-level pane shortcuts.
+    expect(
+      resolveMacTerminalKeySequence({ key: "ArrowLeft", ...arrows({ meta: true, shift: true }) }),
+    ).toBeNull();
+    // Cmd+Alt and Cmd+Ctrl combos keep their CSI-u modifier routing.
+    expect(
+      resolveMacTerminalKeySequence({ key: "ArrowLeft", ...arrows({ meta: true, alt: true }) }),
+    ).toBeNull();
+    expect(
+      resolveMacTerminalKeySequence({ key: "ArrowLeft", ...arrows({ meta: true, ctrl: true }) }),
+    ).toBeNull();
+    // Option up/down are history/scroll, not word motions — untouched.
+    expect(resolveMacTerminalKeySequence({ key: "ArrowUp", ...arrows({ alt: true }) })).toBeNull();
+    // Not a mapped key at all.
+    expect(
+      resolveMacTerminalKeySequence({ key: "ArrowRight", ...arrows({ ctrl: true }) }),
+    ).toBeNull();
+    expect(resolveMacTerminalKeySequence({ key: "Enter", ...arrows({ meta: true }) })).toBeNull();
   });
 });

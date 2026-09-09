@@ -35,7 +35,15 @@ export default defineConfig({
           include: ["src/**/*.browser.{test,spec}.{ts,tsx}"],
           browser: {
             enabled: true,
-            provider: playwright(),
+            provider: playwright(
+              // PASEO_VITEST_CHROME points browser projects at a system Chrome when the
+              // managed Playwright chromium download is unavailable on this machine.
+              process.env.PASEO_VITEST_CHROME
+                ? {
+                    launchOptions: { executablePath: process.env.PASEO_VITEST_CHROME },
+                  }
+                : {},
+            ),
             headless: true,
             connectTimeout: 180_000,
             instances: [{ browser: "chromium" }],

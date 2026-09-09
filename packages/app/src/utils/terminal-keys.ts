@@ -156,6 +156,70 @@ export function mergeTerminalModifiers(args: {
   };
 }
 
+const MAC_KILL_LINE_KEYS = new Set(["Backspace", "Delete"]);
+
+function arrowCsi(finalByte: string, applicationCursorKeys?: boolean): string {
+  return applicationCursorKeys ? `\x1bO${finalByte}` : `\x1b[${finalByte}`;
+}
+
+export interface MacTerminalKeyInput {
+  key: string;
+  ctrlKey: boolean;
+  shiftKey: boolean;
+  altKey: boolean;
+  metaKey: boolean;
+  applicationCursorKeys?: boolean;
+}
+
+// macOS terminals own the Cmd- and Option-arrow bindings themselves; xterm.js does
+// neither. xterm's key encoder explicitly `break`s on metaKey arrows (sends nothing),
+// and its Option arrows go out as `CSI 1;3 D/C`, which zsh/readline have no default
+// binding for — the trailing byte then leaks into the line as a literal "D"/"C".
+// Match the Terminal.app / iTerm2 "natural text editing" vocabulary instead, which
+// every line editor (zle, readline, vim) binds out of the box.
+export function resolveMacTerminalKeySequence(args: MacTerminalKeyInput): string | null {
+  if (args.shiftKey || args.ctrlKey) {
+    return null;
+  }
+
+  if (args.metaKey && !args.altKey) {
+    // Cmd+Delete: kill the line, the way macOS line editors bind it. xterm would
+    // otherwise send a single \x7f and eat one character.
+    if (MAC_KILL_LINE_KEYS.has(args.key)) {
+      return "\x15"; // Ctrl-U
+    }
+    // Meta arrows: the app owns Cmd alone. Cmd+Ctrl / Cmd+Alt combos stay unclaimed
+    // so applications that read CSI-u modifier bits keep them.
+    switch (args.key) {
+      case "ArrowLeft":
+        return "\x01"; // Ctrl-A: beginning-of-line
+      case "ArrowRight":
+        return "\x05"; // Ctrl-E: end-of-line
+      case "ArrowUp":
+        return arrowCsi("A", args.applicationCursorKeys);
+      case "ArrowDown":
+        return arrowCsi("B", args.applicationCursorKeys);
+      default:
+        return null;
+    }
+  }
+
+  // Option arrows (macOS "Option as Meta"): send Meta-letter word motions, which
+  // xterm encodes as the unbound `CSI 1;3 D/C` instead.
+  if (args.altKey && !args.metaKey) {
+    switch (args.key) {
+      case "ArrowLeft":
+        return "\x1bb"; // ESC-b: backward-word
+      case "ArrowRight":
+        return "\x1bf"; // ESC-f: forward-word
+      default:
+        return null;
+    }
+  }
+
+  return null;
+}
+
 export function mapTerminalDataToKey(data: string): string | null {
   if (!data || data.length !== 1) {
     return null;
