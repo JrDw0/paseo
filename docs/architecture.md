@@ -293,6 +293,10 @@ from one stable file handle. Each transfer awaits completion of its own physical
 reading the next chunk; it is scoped to the requesting physical socket and does not queue unrelated
 messages or transfers.
 
+Device-side downloads ride the session WebSocket rather than the HTTP download endpoint, because the
+relay carries WebSocket traffic only — an address-requiring HTTP fetch fails on the connection most
+phones actually use. The endpoint still serves browser clients that have a direct address.
+
 ### Compatibility rules
 
 - WebSocket schemas are append-only. Add fields, do not remove fields, and never make optional fields required.

@@ -75,6 +75,11 @@ function withFdroidAutolinking(config) {
           ...expo,
           autolinking: {
             ...autolinking,
+            // Local modules (`packages/app/modules`) are found relative to the
+            // app root, and this overlay *is* the app root for the F-Droid build,
+            // so without this they resolve to fdroid-autolinking/modules and are
+            // silently skipped.
+            nativeModulesDir: "../../modules",
             android: {
               ...android,
               buildFromSource: [".*"],
