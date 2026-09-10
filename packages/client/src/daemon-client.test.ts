@@ -2,6 +2,7 @@ import { afterEach, expect, expectTypeOf, test, vi } from "vitest";
 import { z } from "zod";
 import {
   DaemonClient,
+  FileStreamCancelledError,
   type DaemonClientTrace,
   type DaemonTransport,
   type Logger,
@@ -2415,6 +2416,642 @@ test("readFile drops an old daemon's over-budget binary chunks and reports the r
   );
 
   await expect(responsePromise).rejects.toThrow("File is too large to display");
+});
+
+test("streamFile streams binary file frames through handlers without buffering", async () => {
+  const logger = createMockLogger();
+  const mock = createMockTransport();
+
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "clsk_unit_test",
+    logger,
+    reconnect: { enabled: false },
+    transportFactory: () => mock.transport,
+  });
+  clients.push(client);
+
+  const connectPromise = client.connect();
+  mock.triggerOpen();
+  await connectPromise;
+
+  const begins: Array<{ mime: string; size: number }> = [];
+  const chunks: Uint8Array[] = [];
+  const receivedProgress: number[] = [];
+
+  const responsePromise = client.streamFile({
+    cwd: "/tmp/project",
+    path: "movie.bin",
+    requestId: "req-stream",
+    handlers: {
+      onBegin: (metadata) => begins.push({ mime: metadata.mime, size: metadata.size }),
+      onChunk: (chunk, receivedBytes) => {
+        chunks.push(chunk);
+        receivedProgress.push(receivedBytes);
+      },
+    },
+  });
+
+  expect(JSON.parse(assertStr(mock.sent[0]))).toEqual({
+    type: "session",
+    message: {
+      type: "file_explorer_request",
+      cwd: "/tmp/project",
+      path: "movie.bin",
+      mode: "file",
+      acceptBinary: true,
+      requestId: "req-stream",
+    },
+  });
+
+  mock.triggerMessage(
+    encodeFileTransferFrame({
+      opcode: FileTransferOpcode.FileBegin,
+      requestId: "req-stream",
+      metadata: {
+        mime: "application/octet-stream",
+        size: 11,
+        encoding: "binary",
+        modifiedAt: "2026-05-02T00:00:00.000Z",
+      },
+    }),
+  );
+  mock.triggerMessage(
+    encodeFileTransferFrame({
+      opcode: FileTransferOpcode.FileChunk,
+      requestId: "req-stream",
+      payload: new TextEncoder().encode("hello"),
+    }),
+  );
+  mock.triggerMessage(
+    encodeFileTransferFrame({
+      opcode: FileTransferOpcode.FileChunk,
+      requestId: "req-stream",
+      payload: new TextEncoder().encode(" world"),
+    }),
+  );
+  mock.triggerMessage(
+    encodeFileTransferFrame({
+      opcode: FileTransferOpcode.FileEnd,
+      requestId: "req-stream",
+    }),
+  );
+
+  const result = await responsePromise;
+  expect(begins).toEqual([{ mime: "application/octet-stream", size: 11 }]);
+  expect(chunks.map((chunk) => new TextDecoder().decode(chunk))).toEqual(["hello", " world"]);
+  expect(receivedProgress).toEqual([5, 11]);
+  expect(result).toMatchObject({
+    mime: "application/octet-stream",
+    size: 11,
+    receivedBytes: 11,
+    path: "movie.bin",
+    kind: "binary",
+    modifiedAt: "2026-05-02T00:00:00.000Z",
+  });
+  expect("bytes" in result).toBe(false);
+});
+
+test("streamFile falls back to a legacy file payload when the daemon answers in JSON", async () => {
+  const logger = createMockLogger();
+  const mock = createMockTransport();
+
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "clsk_unit_test",
+    logger,
+    reconnect: { enabled: false },
+    transportFactory: () => mock.transport,
+  });
+  clients.push(client);
+
+  const connectPromise = client.connect();
+  mock.triggerOpen();
+  await connectPromise;
+
+  const begins: Array<{ size: number }> = [];
+  const chunks: Uint8Array[] = [];
+
+  const responsePromise = client.streamFile({
+    cwd: "/tmp/project",
+    path: "logo.png",
+    requestId: "req-legacy-stream",
+    handlers: {
+      onBegin: (metadata) => begins.push({ size: metadata.size }),
+      onChunk: (chunk) => chunks.push(chunk),
+    },
+  });
+
+  mock.triggerMessage(
+    wrapSessionMessage({
+      type: "file_explorer_response",
+      payload: {
+        cwd: "/tmp/project",
+        path: "logo.png",
+        mode: "file",
+        directory: null,
+        file: {
+          path: "logo.png",
+          kind: "image",
+          encoding: "base64",
+          content: "aGVsbG8=",
+          mimeType: "image/png",
+          size: 5,
+          modifiedAt: "2026-05-02T00:00:00.000Z",
+        },
+        error: null,
+        requestId: "req-legacy-stream",
+      },
+    }),
+  );
+
+  const result = await responsePromise;
+  expect(begins).toEqual([{ size: 5 }]);
+  expect(chunks.map((chunk) => new TextDecoder().decode(chunk))).toEqual(["hello"]);
+  expect(result).toMatchObject({
+    mime: "image/png",
+    size: 5,
+    receivedBytes: 5,
+    path: "logo.png",
+    kind: "image",
+  });
+  expect("bytes" in result).toBe(false);
+});
+
+test("streamFile rejects when the daemon reports an error", async () => {
+  const logger = createMockLogger();
+  const mock = createMockTransport();
+
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "clsk_unit_test",
+    logger,
+    reconnect: { enabled: false },
+    transportFactory: () => mock.transport,
+  });
+  clients.push(client);
+
+  const connectPromise = client.connect();
+  mock.triggerOpen();
+  await connectPromise;
+
+  const responsePromise = client.streamFile({
+    cwd: "/tmp/project",
+    path: "missing.bin",
+    requestId: "req-stream-error",
+  });
+
+  mock.triggerMessage(
+    wrapSessionMessage({
+      type: "file_explorer_response",
+      payload: {
+        cwd: "/tmp/project",
+        path: "missing.bin",
+        mode: "file",
+        directory: null,
+        file: null,
+        error: "File not found",
+        requestId: "req-stream-error",
+      },
+    }),
+  );
+
+  await expect(responsePromise).rejects.toThrow("File not found");
+});
+
+test("streamFile rejects with the handler error when a chunk handler throws", async () => {
+  const logger = createMockLogger();
+  const mock = createMockTransport();
+
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "clsk_unit_test",
+    logger,
+    reconnect: { enabled: false },
+    transportFactory: () => mock.transport,
+  });
+  clients.push(client);
+
+  const connectPromise = client.connect();
+  mock.triggerOpen();
+  await connectPromise;
+
+  const responsePromise = client.streamFile({
+    cwd: "/tmp/project",
+    path: "movie.bin",
+    requestId: "req-handler-error",
+    handlers: {
+      onChunk: () => {
+        throw new Error("disk full");
+      },
+    },
+  });
+
+  mock.triggerMessage(
+    encodeFileTransferFrame({
+      opcode: FileTransferOpcode.FileBegin,
+      requestId: "req-handler-error",
+      metadata: {
+        mime: "application/octet-stream",
+        size: 5,
+        encoding: "binary",
+        modifiedAt: "2026-05-02T00:00:00.000Z",
+      },
+    }),
+  );
+  mock.triggerMessage(
+    encodeFileTransferFrame({
+      opcode: FileTransferOpcode.FileChunk,
+      requestId: "req-handler-error",
+      payload: new TextEncoder().encode("hello"),
+    }),
+  );
+  mock.triggerMessage(
+    encodeFileTransferFrame({
+      opcode: FileTransferOpcode.FileEnd,
+      requestId: "req-handler-error",
+    }),
+  );
+
+  await expect(responsePromise).rejects.toThrow("disk full");
+});
+
+test("streamFile rejects on abort and discards frames that are already in flight", async () => {
+  const logger = createMockLogger();
+  const mock = createMockTransport();
+
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "clsk_unit_test",
+    logger,
+    reconnect: { enabled: false },
+    transportFactory: () => mock.transport,
+  });
+  clients.push(client);
+
+  const connectPromise = client.connect();
+  mock.triggerOpen();
+  await connectPromise;
+
+  const controller = new AbortController();
+  const chunks: Uint8Array[] = [];
+  const responsePromise = client.streamFile({
+    cwd: "/tmp/project",
+    path: "movie.bin",
+    requestId: "req-abort",
+    signal: controller.signal,
+    handlers: {
+      onChunk: (chunk) => chunks.push(chunk),
+    },
+  });
+
+  controller.abort();
+  await expect(responsePromise).rejects.toThrow(FileStreamCancelledError);
+
+  // There is no cancel frame, so the daemon keeps sending. Those bytes must not
+  // reach the sink after the caller walked away.
+  mock.triggerMessage(
+    encodeFileTransferFrame({
+      opcode: FileTransferOpcode.FileBegin,
+      requestId: "req-abort",
+      metadata: {
+        mime: "application/octet-stream",
+        size: 5,
+        encoding: "binary",
+        modifiedAt: "2026-05-02T00:00:00.000Z",
+      },
+    }),
+  );
+  mock.triggerMessage(
+    encodeFileTransferFrame({
+      opcode: FileTransferOpcode.FileChunk,
+      requestId: "req-abort",
+      payload: new TextEncoder().encode("hello"),
+    }),
+  );
+  expect(chunks).toEqual([]);
+});
+
+test("streamFile rejects when aborted before the request goes out", async () => {
+  const logger = createMockLogger();
+  const mock = createMockTransport();
+
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "clsk_unit_test",
+    logger,
+    reconnect: { enabled: false },
+    transportFactory: () => mock.transport,
+  });
+  clients.push(client);
+
+  const connectPromise = client.connect();
+  mock.triggerOpen();
+  await connectPromise;
+
+  const controller = new AbortController();
+  controller.abort();
+
+  await expect(
+    client.streamFile({
+      cwd: "/tmp/project",
+      path: "movie.bin",
+      requestId: "req-pre-abort",
+      signal: controller.signal,
+    }),
+  ).rejects.toThrow(FileStreamCancelledError);
+  expect(mock.sent).toHaveLength(0);
+});
+
+test("streamFile without handlers still streams instead of buffering into the response", async () => {
+  const logger = createMockLogger();
+  const mock = createMockTransport();
+
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "clsk_unit_test",
+    logger,
+    reconnect: { enabled: false },
+    transportFactory: () => mock.transport,
+  });
+  clients.push(client);
+
+  const connectPromise = client.connect();
+  mock.triggerOpen();
+  await connectPromise;
+
+  const responsePromise = client.streamFile({
+    cwd: "/tmp/project",
+    path: "movie.bin",
+    requestId: "req-no-handlers",
+  });
+
+  mock.triggerMessage(
+    encodeFileTransferFrame({
+      opcode: FileTransferOpcode.FileBegin,
+      requestId: "req-no-handlers",
+      metadata: {
+        mime: "application/octet-stream",
+        size: 5,
+        encoding: "binary",
+        modifiedAt: "2026-05-02T00:00:00.000Z",
+      },
+    }),
+  );
+  mock.triggerMessage(
+    encodeFileTransferFrame({
+      opcode: FileTransferOpcode.FileChunk,
+      requestId: "req-no-handlers",
+      payload: new TextEncoder().encode("hello"),
+    }),
+  );
+  mock.triggerMessage(
+    encodeFileTransferFrame({
+      opcode: FileTransferOpcode.FileEnd,
+      requestId: "req-no-handlers",
+    }),
+  );
+
+  // The daemon sends no JSON body on the binary path, so a handlerless call that
+  // fell into the buffered path would have nothing to return.
+  await expect(responsePromise).resolves.toMatchObject({ receivedBytes: 5, size: 5 });
+});
+
+test("streamFile rejects as soon as a handler throws, before the file finishes", async () => {
+  const logger = createMockLogger();
+  const mock = createMockTransport();
+
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "clsk_unit_test",
+    logger,
+    reconnect: { enabled: false },
+    transportFactory: () => mock.transport,
+  });
+  clients.push(client);
+
+  const connectPromise = client.connect();
+  mock.triggerOpen();
+  await connectPromise;
+
+  const chunks: number[] = [];
+  const responsePromise = client.streamFile({
+    cwd: "/tmp/project",
+    path: "movie.bin",
+    requestId: "req-early-fail",
+    handlers: {
+      onChunk: (chunk) => {
+        if (chunk.byteLength === 5) {
+          throw new Error("disk full");
+        }
+        chunks.push(chunk.byteLength);
+      },
+    },
+  });
+
+  mock.triggerMessage(
+    encodeFileTransferFrame({
+      opcode: FileTransferOpcode.FileBegin,
+      requestId: "req-early-fail",
+      metadata: {
+        mime: "application/octet-stream",
+        size: 10,
+        encoding: "binary",
+        modifiedAt: "2026-05-02T00:00:00.000Z",
+      },
+    }),
+  );
+  mock.triggerMessage(
+    encodeFileTransferFrame({
+      opcode: FileTransferOpcode.FileChunk,
+      requestId: "req-early-fail",
+      payload: new TextEncoder().encode("hello"),
+    }),
+  );
+
+  // No FileEnd yet: waiting for it would keep draining the file into a dead sink
+  // and let a stall watchdog misattribute the failure to the transport.
+  await expect(responsePromise).rejects.toThrow("disk full");
+
+  mock.triggerMessage(
+    encodeFileTransferFrame({
+      opcode: FileTransferOpcode.FileChunk,
+      requestId: "req-early-fail",
+      payload: new TextEncoder().encode("world"),
+    }),
+  );
+  expect(chunks).toEqual([]);
+});
+
+test("streamFile rejects a transfer that delivered fewer bytes than promised", async () => {
+  const logger = createMockLogger();
+  const mock = createMockTransport();
+
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "clsk_unit_test",
+    logger,
+    reconnect: { enabled: false },
+    transportFactory: () => mock.transport,
+  });
+  clients.push(client);
+
+  const connectPromise = client.connect();
+  mock.triggerOpen();
+  await connectPromise;
+
+  const responsePromise = client.streamFile({
+    cwd: "/tmp/project",
+    path: "movie.bin",
+    requestId: "req-short",
+    handlers: {},
+  });
+
+  mock.triggerMessage(
+    encodeFileTransferFrame({
+      opcode: FileTransferOpcode.FileBegin,
+      requestId: "req-short",
+      metadata: {
+        mime: "application/octet-stream",
+        size: 5,
+        encoding: "binary",
+        modifiedAt: "2026-05-02T00:00:00.000Z",
+      },
+    }),
+  );
+  mock.triggerMessage(
+    encodeFileTransferFrame({
+      opcode: FileTransferOpcode.FileChunk,
+      requestId: "req-short",
+      payload: new TextEncoder().encode("hel"),
+    }),
+  );
+  mock.triggerMessage(
+    encodeFileTransferFrame({ opcode: FileTransferOpcode.FileEnd, requestId: "req-short" }),
+  );
+
+  await expect(responsePromise).rejects.toThrow("received 3 of 5 bytes");
+});
+
+test("streamFile rejects a duplicate requestId instead of sharing transfer state", async () => {
+  const logger = createMockLogger();
+  const mock = createMockTransport();
+
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "clsk_unit_test",
+    logger,
+    reconnect: { enabled: false },
+    transportFactory: () => mock.transport,
+  });
+  clients.push(client);
+
+  const connectPromise = client.connect();
+  mock.triggerOpen();
+  await connectPromise;
+
+  client.streamFile({ cwd: "/tmp/project", path: "a.bin", requestId: "req-dupe" }).catch(() => {});
+
+  await expect(
+    client.streamFile({ cwd: "/tmp/project", path: "b.bin", requestId: "req-dupe" }),
+  ).rejects.toThrow("Duplicate file transfer requestId");
+});
+
+test("aborting mid-transfer stops delivery of the remaining chunks", async () => {
+  const logger = createMockLogger();
+  const mock = createMockTransport();
+
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "clsk_unit_test",
+    logger,
+    reconnect: { enabled: false },
+    transportFactory: () => mock.transport,
+  });
+  clients.push(client);
+
+  const connectPromise = client.connect();
+  mock.triggerOpen();
+  await connectPromise;
+
+  const controller = new AbortController();
+  const received: number[] = [];
+  const responsePromise = client.streamFile({
+    cwd: "/tmp/project",
+    path: "movie.bin",
+    requestId: "req-mid-abort",
+    signal: controller.signal,
+    handlers: { onChunk: (chunk) => received.push(chunk.byteLength) },
+  });
+
+  mock.triggerMessage(
+    encodeFileTransferFrame({
+      opcode: FileTransferOpcode.FileBegin,
+      requestId: "req-mid-abort",
+      metadata: {
+        mime: "application/octet-stream",
+        size: 10,
+        encoding: "binary",
+        modifiedAt: "2026-05-02T00:00:00.000Z",
+      },
+    }),
+  );
+  mock.triggerMessage(
+    encodeFileTransferFrame({
+      opcode: FileTransferOpcode.FileChunk,
+      requestId: "req-mid-abort",
+      payload: new TextEncoder().encode("hello"),
+    }),
+  );
+  expect(received).toEqual([5]);
+
+  controller.abort();
+  await expect(responsePromise).rejects.toThrow(FileStreamCancelledError);
+
+  mock.triggerMessage(
+    encodeFileTransferFrame({
+      opcode: FileTransferOpcode.FileChunk,
+      requestId: "req-mid-abort",
+      payload: new TextEncoder().encode("world"),
+    }),
+  );
+  expect(received).toEqual([5]);
+});
+
+test("closing the client releases buffered and completed file transfers", async () => {
+  const logger = createMockLogger();
+  const mock = createMockTransport();
+
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "clsk_unit_test",
+    logger,
+    reconnect: { enabled: false },
+    transportFactory: () => mock.transport,
+  });
+  clients.push(client);
+
+  const connectPromise = client.connect();
+  mock.triggerOpen();
+  await connectPromise;
+
+  const internal = client as unknown as {
+    pendingBinaryFileReads: Map<string, unknown>;
+    activeBinaryFileTransfers: Map<string, unknown>;
+    completedBinaryFileReads: Map<string, unknown>;
+    completedFileStreams: Map<string, unknown>;
+  };
+  internal.pendingBinaryFileReads.set("req-leak", {});
+  internal.activeBinaryFileTransfers.set("req-leak", {});
+  internal.completedBinaryFileReads.set("req-leak", {});
+  internal.completedFileStreams.set("req-leak", {});
+
+  client.close();
+
+  expect(internal.pendingBinaryFileReads.size).toBe(0);
+  expect(internal.activeBinaryFileTransfers.size).toBe(0);
+  expect(internal.completedBinaryFileReads.size).toBe(0);
+  expect(internal.completedFileStreams.size).toBe(0);
 });
 
 test("uploadFile sends metadata request and file bytes as binary chunks", async () => {

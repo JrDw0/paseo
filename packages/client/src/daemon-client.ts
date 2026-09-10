@@ -455,6 +455,47 @@ export interface FileReadResult {
   modifiedAt: string;
   revision?: string;
 }
+export interface FileStreamBeginMetadata {
+  mime: string;
+  size: number;
+  encoding: Extract<
+    FileTransferFrame,
+    { opcode: typeof FileTransferOpcode.FileBegin }
+  >["metadata"]["encoding"];
+  modifiedAt: string;
+  revision?: string;
+}
+/**
+ * Handlers for streamFile. Chunks arrive as the daemon's binary frames come in,
+ * so callers can append to disk incrementally instead of buffering the file.
+ * A handler that throws fails the stream — streamFile rejects with that error.
+ */
+export interface FileStreamHandlers {
+  onBegin?: (metadata: FileStreamBeginMetadata) => void;
+  onChunk?: (chunk: Uint8Array, receivedBytes: number) => void;
+}
+export interface FileStreamResult {
+  mime: string;
+  size: number;
+  receivedBytes: number;
+  path: string;
+  kind: FileReadResult["kind"];
+  modifiedAt: string;
+  revision?: string;
+}
+export interface StreamFileInput {
+  cwd: string;
+  path: string;
+  handlers?: FileStreamHandlers;
+  requestId?: string;
+  /**
+   * Aborting ends the transfer on this side: buffered state is dropped, later
+   * frames are discarded, and `streamFile` rejects. There is no cancel frame in
+   * the file-transfer protocol, so the daemon keeps sending until the file is
+   * exhausted — those bytes are read off the socket and thrown away.
+   */
+  signal?: AbortSignal;
+}
 export interface FileUploadInput {
   fileName: string;
   mimeType: string;
@@ -846,6 +887,13 @@ interface PendingBinaryFileRead {
   cwd: string;
   path: string;
   maxBytes?: number;
+  /**
+   * Set by `streamFile`: chunks are handed to the sink as they arrive and are
+   * never accumulated in `chunks`. `readFile` leaves it unset and buffers.
+   * A handlerless `streamFile` is still a sink transfer (an empty object), so it
+   * never falls into the accumulating path by accident.
+   */
+  sink?: FileStreamHandlers;
 }
 
 interface BinaryFileTransferState extends PendingBinaryFileRead {
@@ -858,7 +906,13 @@ interface BinaryFileTransferState extends PendingBinaryFileRead {
   modifiedAt: string;
   revision?: string;
   chunks: Uint8Array[];
+  receivedBytes: number;
+  handlerError: Error | null;
 }
+
+type FileStreamCompletion =
+  | { kind: "ok"; result: FileStreamResult }
+  | { kind: "error"; error: Error };
 
 type RpcWaitResult<T> = { kind: "ok"; value: T } | { kind: "error"; error: DaemonRpcError };
 type GetDaemonConfigResponse = Extract<
@@ -917,6 +971,29 @@ class PingTimeoutError extends Error {
   }
 }
 
+/** Raised when the caller aborts a `streamFile` transfer. */
+export class FileStreamCancelledError extends Error {
+  constructor() {
+    super("File stream was cancelled");
+    this.name = "FileStreamCancelledError";
+  }
+}
+
+/**
+ * Raised when the daemon announced a size in `FileBegin` and then delivered a
+ * different number of bytes: the stream was truncated, or the file changed
+ * underneath the transfer. Either way the bytes in hand are not the file.
+ */
+export class FileStreamIncompleteError extends Error {
+  constructor(
+    readonly receivedBytes: number,
+    readonly expectedBytes: number,
+  ) {
+    super(`Incomplete file transfer: received ${receivedBytes} of ${expectedBytes} bytes`);
+    this.name = "FileStreamIncompleteError";
+  }
+}
+
 function toTimeoutError(error: unknown, label: string, timeoutMs: number): Error {
   if (error instanceof PingTimeoutError) {
     return new Error(`${label} timed out (${timeoutMs}ms)`);
@@ -929,6 +1006,15 @@ const DEFAULT_RECONNECT_MAX_DELAY_MS = 30000;
 const DEFAULT_SESSION_RPC_TIMEOUT_MS = 60_000;
 const PUSH_TOKEN_REVOCATION_TIMEOUT_MS = 2_000;
 const DEFAULT_CONNECT_TIMEOUT_MS = 15_000;
+// A device-side download lasts as long as the transfer does, so it cannot use
+// the 60s session RPC deadline — a large file over a slow relay always blew it.
+// Consumers show live progress for the wait, and daemon liveness (ping timeout)
+// still fails-fast on a dead connection.
+const FILE_TRANSFER_RPC_TIMEOUT_MS = 30 * 60_000;
+// A preview is capped by the caller's maxBytes, but a capped file still has to
+// cross the relay. Give it more than the 60s default without inheriting the
+// download ceiling, so a stalled preview fails in minutes instead of half an hour.
+const FILE_PREVIEW_RPC_TIMEOUT_MS = 5 * 60_000;
 const DEFAULT_LIVENESS_TIMEOUT_MS = 5000;
 const LIVENESS_HEARTBEAT_INTERVAL_MS = 10_000;
 const LIVENESS_HEARTBEAT_TIMEOUT_MS = 15_000;
@@ -1121,6 +1207,7 @@ export class DaemonClient {
   private pendingBinaryFileReads = new Map<string, PendingBinaryFileRead>();
   private activeBinaryFileTransfers = new Map<string, BinaryFileTransferState>();
   private completedBinaryFileReads = new Map<string, FileReadResult>();
+  private completedFileStreams = new Map<string, FileStreamCompletion>();
   private logger: Logger;
   private pendingSendQueue: PendingSend[] = [];
   private readonly logConnectionPath: "direct" | "relay";
@@ -4454,25 +4541,28 @@ export class DaemonClient {
   // File Explorer
   // ============================================================================
 
-  private async requestFileExplorer(
-    cwd: string,
-    path: string,
-    mode: "list" | "file",
-    requestId?: string,
-    acceptBinary = false,
-    maxBytes?: number,
-  ): Promise<FileExplorerPayload> {
+  private async requestFileExplorer(input: {
+    cwd: string;
+    path: string;
+    mode: "list" | "file";
+    requestId?: string;
+    acceptBinary?: boolean;
+    maxBytes?: number;
+    timeoutMs?: number;
+  }): Promise<FileExplorerPayload> {
     return this.sendCorrelatedSessionRequest({
-      requestId,
+      requestId: input.requestId,
       message: {
         type: "file_explorer_request",
-        cwd,
-        path,
-        mode,
-        ...(acceptBinary ? { acceptBinary: true } : {}),
-        ...(maxBytes ? { maxBytes } : {}),
+        cwd: input.cwd,
+        path: input.path,
+        mode: input.mode,
+        ...(input.acceptBinary ? { acceptBinary: true } : {}),
+        ...(input.maxBytes ? { maxBytes: input.maxBytes } : {}),
       },
       responseType: "file_explorer_response",
+      // Binary mode transfers the file before the response completes.
+      ...(input.timeoutMs ? { timeout: input.timeoutMs } : {}),
     });
   }
 
@@ -4481,7 +4571,7 @@ export class DaemonClient {
     path: string,
     requestId?: string,
   ): Promise<FileExplorerDirectoryPayload> {
-    const payload = await this.requestFileExplorer(cwd, path, "list", requestId);
+    const payload = await this.requestFileExplorer({ cwd, path, mode: "list", requestId });
     if (payload.error) {
       throw new Error(payload.error);
     }
@@ -4498,16 +4588,17 @@ export class DaemonClient {
     maxBytes?: number,
   ): Promise<FileReadResult> {
     const resolvedRequestId = this.createRequestId(requestId);
-    this.pendingBinaryFileReads.set(resolvedRequestId, { cwd, path, maxBytes });
+    this.reserveBinaryFileTransfer(resolvedRequestId, { cwd, path, maxBytes });
     try {
-      const payload = await this.requestFileExplorer(
+      const payload = await this.requestFileExplorer({
         cwd,
         path,
-        "file",
-        resolvedRequestId,
-        true,
+        mode: "file",
+        requestId: resolvedRequestId,
+        acceptBinary: true,
         maxBytes,
-      );
+        timeoutMs: FILE_PREVIEW_RPC_TIMEOUT_MS,
+      });
       if (payload.error) {
         throw new Error(payload.error);
       }
@@ -4524,6 +4615,108 @@ export class DaemonClient {
       this.pendingBinaryFileReads.delete(resolvedRequestId);
       this.activeBinaryFileTransfers.delete(resolvedRequestId);
     }
+  }
+
+  /**
+   * Streams a file from the daemon over the session transport, delivering bytes
+   * through handlers as binary frames arrive instead of buffering the whole
+   * file. Works on any connection — direct TCP or E2EE relay — because it rides
+   * the existing WebSocket. Use this for downloads; use readFile for previews.
+   */
+  private reserveBinaryFileTransfer(requestId: string, transfer: PendingBinaryFileRead): void {
+    if (this.pendingBinaryFileReads.has(requestId)) {
+      // Transfer state and waiter correlation are both keyed by requestId, so a
+      // duplicate hands one caller the other caller's file and orphans the first
+      // waiter on a multi-minute deadline.
+      throw new Error(`Duplicate file transfer requestId: ${requestId}`);
+    }
+    this.pendingBinaryFileReads.set(requestId, transfer);
+  }
+
+  async streamFile(input: StreamFileInput): Promise<FileStreamResult> {
+    const { cwd, path, handlers, signal } = input;
+    const resolvedRequestId = this.createRequestId(input.requestId);
+    if (signal?.aborted) {
+      throw new FileStreamCancelledError();
+    }
+    this.reserveBinaryFileTransfer(resolvedRequestId, { cwd, path, sink: handlers ?? {} });
+    const onAbort = () => {
+      this.discardFileTransfer(resolvedRequestId, new FileStreamCancelledError());
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    try {
+      const payload = await this.requestFileExplorer({
+        cwd,
+        path,
+        mode: "file",
+        requestId: resolvedRequestId,
+        acceptBinary: true,
+        timeoutMs: FILE_TRANSFER_RPC_TIMEOUT_MS,
+      });
+      if (payload.error) {
+        throw new Error(payload.error);
+      }
+      const completion = this.completedFileStreams.get(resolvedRequestId);
+      if (completion) {
+        this.completedFileStreams.delete(resolvedRequestId);
+        if (completion.kind === "error") {
+          throw completion.error;
+        }
+        return completion.result;
+      }
+      if (!payload.file) {
+        throw new Error("File unavailable.");
+      }
+      // COMPAT(streamFileLegacyJson): added in v0.8.0, remove after 2027-03-01 once
+      // the daemon floor streams binary frames. Pre-streaming daemons answer a
+      // binary request with one JSON payload, so there is nothing incremental to
+      // deliver and no byte ceiling we can apply before handing it over.
+      const legacy = legacyExplorerFileToBytes(payload.file);
+      if (legacy.bytes.byteLength === 0 && payload.file.size > 0) {
+        // An old daemon reports `encoding: "none"` for files it refuses to inline.
+        // Name the real problem instead of reporting a truncated download.
+        throw new Error("Host is too old to stream this file. Update the host.");
+      }
+      if (legacy.bytes.byteLength !== payload.file.size) {
+        throw new FileStreamIncompleteError(legacy.bytes.byteLength, payload.file.size);
+      }
+      handlers?.onBegin?.({
+        mime: legacy.mime,
+        size: legacy.size,
+        encoding: legacy.kind === "text" ? "utf-8" : "binary",
+        modifiedAt: legacy.modifiedAt,
+        revision: legacy.revision,
+      });
+      handlers?.onChunk?.(legacy.bytes, legacy.bytes.byteLength);
+      return {
+        mime: legacy.mime,
+        size: legacy.size,
+        receivedBytes: legacy.bytes.byteLength,
+        path: legacy.path,
+        kind: legacy.kind,
+        modifiedAt: legacy.modifiedAt,
+        revision: legacy.revision,
+      };
+    } finally {
+      signal?.removeEventListener("abort", onAbort);
+      this.pendingBinaryFileReads.delete(resolvedRequestId);
+      this.activeBinaryFileTransfers.delete(resolvedRequestId);
+      this.completedFileStreams.delete(resolvedRequestId);
+    }
+  }
+
+  /**
+   * Ends a transfer we cannot cancel remotely: drop the state so frames already
+   * on the wire are discarded, and reject the waiter directly. Rejecting rather
+   * than fabricating a `file_explorer_response` settles the pending RPC now —
+   * otherwise it sits on its 30-minute deadline — without showing listeners on
+   * the public message stream something that never crossed the socket.
+   */
+  private discardFileTransfer(requestId: string, error: Error): void {
+    this.pendingBinaryFileReads.delete(requestId);
+    this.activeBinaryFileTransfers.delete(requestId);
+    this.completedFileStreams.delete(requestId);
+    this.rejectWaitersForRequestId(requestId, error);
   }
 
   async subscribeFile(
@@ -5992,7 +6185,20 @@ export class DaemonClient {
         modifiedAt: frame.metadata.modifiedAt,
         revision: frame.metadata.revision,
         chunks: [],
+        receivedBytes: 0,
+        handlerError: null,
       });
+      if (pending.sink) {
+        this.invokeFileSink(frame.requestId, (transfer) =>
+          transfer.sink?.onBegin?.({
+            mime: transfer.mime,
+            size: transfer.size,
+            encoding: transfer.encoding,
+            modifiedAt: transfer.modifiedAt,
+            revision: transfer.revision,
+          }),
+        );
+      }
       return;
     }
 
@@ -6002,12 +6208,58 @@ export class DaemonClient {
     }
 
     if (frame.opcode === FileTransferOpcode.FileChunk) {
+      transfer.receivedBytes += frame.payload.byteLength;
+      if (transfer.sink) {
+        this.invokeFileSink(frame.requestId, (active) =>
+          active.sink?.onChunk?.(frame.payload, active.receivedBytes),
+        );
+        return;
+      }
       // COMPAT(fileReadByteBudget): added in v0.5.0, remove after 2027-02-21 once daemon floor >= v0.5.0.
       // Old daemons stream despite maxBytes; discard before client-side accumulation.
       if (transfer.maxBytes && transfer.size > transfer.maxBytes) {
         return;
       }
       transfer.chunks.push(frame.payload);
+      return;
+    }
+
+    if (transfer.sink) {
+      this.activeBinaryFileTransfers.delete(frame.requestId);
+      const failure =
+        transfer.handlerError ??
+        (transfer.receivedBytes !== transfer.size
+          ? new FileStreamIncompleteError(transfer.receivedBytes, transfer.size)
+          : null);
+      this.completedFileStreams.set(
+        frame.requestId,
+        failure
+          ? { kind: "error", error: failure }
+          : {
+              kind: "ok",
+              result: {
+                mime: transfer.mime,
+                size: transfer.size,
+                receivedBytes: transfer.receivedBytes,
+                path: transfer.path,
+                kind: binaryFileKind(transfer.mime, transfer.encoding),
+                modifiedAt: transfer.modifiedAt,
+                revision: transfer.revision,
+              },
+            },
+      );
+      this.handleSessionMessage({
+        type: "file_explorer_response",
+        payload: {
+          cwd: transfer.cwd,
+          path: transfer.path,
+          mode: "file",
+          directory: null,
+          file: null,
+          error: null,
+          requestId: frame.requestId,
+        },
+      });
       return;
     }
 
@@ -6031,6 +6283,23 @@ export class DaemonClient {
 
     const bytes = concatByteChunks(transfer.chunks, transfer.size);
     this.activeBinaryFileTransfers.delete(frame.requestId);
+    if (transfer.receivedBytes !== transfer.size) {
+      // `concatByteChunks` pads a short transfer with zeros, so without this a
+      // truncated stream comes back as a full-length buffer.
+      this.handleSessionMessage({
+        type: "file_explorer_response",
+        payload: {
+          cwd: transfer.cwd,
+          path: transfer.path,
+          mode: "file",
+          directory: null,
+          file: null,
+          error: new FileStreamIncompleteError(transfer.receivedBytes, transfer.size).message,
+          requestId: frame.requestId,
+        },
+      });
+      return;
+    }
     this.completedBinaryFileReads.set(frame.requestId, {
       bytes,
       mime: transfer.mime,
@@ -6052,6 +6321,26 @@ export class DaemonClient {
         requestId: frame.requestId,
       },
     });
+  }
+
+  /**
+   * A throwing sink handler fails the stream immediately. Waiting for `FileEnd`
+   * would drain the rest of the file into a dead sink first, so a caller that
+   * watches for silence (a stall watchdog) blames the transport instead of the
+   * handler that actually failed.
+   */
+  private invokeFileSink(requestId: string, invoke: (transfer: BinaryFileTransferState) => void) {
+    const transfer = this.activeBinaryFileTransfers.get(requestId);
+    if (!transfer?.sink || transfer.handlerError) {
+      return;
+    }
+    try {
+      invoke(transfer);
+    } catch (error) {
+      transfer.handlerError = error instanceof Error ? error : new Error(String(error));
+      this.activeBinaryFileTransfers.delete(requestId);
+      this.rejectWaitersForRequestId(requestId, transfer.handlerError);
+    }
   }
 
   private updateConnectionState(
@@ -6326,6 +6615,12 @@ export class DaemonClient {
       waiter.reject(error);
     }
     this.waiters.clear();
+    // Every in-flight file transfer lost its waiter, so nothing will ever read
+    // the buffered bytes or completion record off these maps.
+    this.pendingBinaryFileReads.clear();
+    this.activeBinaryFileTransfers.clear();
+    this.completedBinaryFileReads.clear();
+    this.completedFileStreams.clear();
   }
 
   private toEvent(msg: SessionOutboundMessage): DaemonEvent | null {

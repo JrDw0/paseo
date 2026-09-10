@@ -2,13 +2,23 @@ import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import { Pressable, Text, View } from "react-native";
+import { Platform, Pressable, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { StyleSheet, useUnistyles } from "react-native-unistyles";
+import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { Check, X, XCircle } from "lucide-react-native";
+import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
 import { useDownloadStore, formatSpeed, formatEta, type Download } from "@/stores/download-store";
 
 const AUTO_DISMISS_DELAY = 3000;
+
+// Icon colors are props, not styles, so each icon gets its own themed wrapper —
+// `useUnistyles()` here would re-render the whole toast on every theme change.
+const ThemedSpinner = withUnistyles(LoadingSpinner, (theme) => ({
+  color: theme.colors.foreground,
+}));
+const ThemedCheck = withUnistyles(Check, (theme) => ({ color: theme.colors.primary }));
+const ThemedXCircle = withUnistyles(XCircle, (theme) => ({ color: theme.colors.destructive }));
+const ThemedX = withUnistyles(X, (theme) => ({ color: theme.colors.foregroundMuted }));
 
 function getDownloadStatusText(download: Download, t: TFunction): string {
   if (download.status === "downloading") {
@@ -22,45 +32,80 @@ function getDownloadStatusText(download: Download, t: TFunction): string {
 }
 
 export function DownloadToast() {
-  const { theme } = useUnistyles();
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
   const downloads = useDownloadStore((state) => state.downloads);
   const activeDownloadId = useDownloadStore((state) => state.activeDownloadId);
   const dismissDownload = useDownloadStore((state) => state.dismissDownload);
-  const dismissTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelDownload = useDownloadStore((state) => state.cancelDownload);
+  const openDownload = useDownloadStore((state) => state.openDownload);
+  const saveDownload = useDownloadStore((state) => state.saveDownload);
 
   const activeDownload = activeDownloadId ? downloads.get(activeDownloadId) : null;
+  const isDownloading = activeDownload?.status === "downloading";
+
+  // A completed Android download waits for the user to open/save or dismiss, and
+  // a row with an open share sheet must not vanish out from under it — dismissing
+  // is how the cache copy gets deleted.
+  const waitsForUser =
+    activeDownload?.status === "complete" &&
+    (Boolean(activeDownload.actionInFlight) ||
+      (Platform.OS === "android" && Boolean(activeDownload.localUri)));
+
+  const dismissTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeDownloadIdForTimer = activeDownload?.id;
+  const activeStatus = activeDownload?.status;
 
   useEffect(() => {
     if (dismissTimeoutRef.current) {
       clearTimeout(dismissTimeoutRef.current);
       dismissTimeoutRef.current = null;
     }
-
-    if (activeDownload && activeDownload.status !== "downloading") {
-      dismissTimeoutRef.current = setTimeout(() => {
-        dismissDownload(activeDownload.id);
-      }, AUTO_DISMISS_DELAY);
+    if (!activeDownloadIdForTimer || activeStatus === "downloading" || waitsForUser) {
+      return;
     }
-
+    const id = activeDownloadIdForTimer;
+    dismissTimeoutRef.current = setTimeout(() => {
+      dismissDownload(id);
+    }, AUTO_DISMISS_DELAY);
     return () => {
       if (dismissTimeoutRef.current) {
         clearTimeout(dismissTimeoutRef.current);
+        dismissTimeoutRef.current = null;
       }
     };
-  }, [activeDownload, dismissDownload]);
-
-  const containerStyle = useMemo(
-    () => [styles.container, { bottom: theme.spacing[4] + insets.bottom }],
-    [theme.spacing, insets.bottom],
-  );
+  }, [activeDownloadIdForTimer, activeStatus, waitsForUser, dismissDownload]);
 
   const handleDismiss = useCallback(() => {
-    if (activeDownload) {
+    if (!activeDownload) {
+      return;
+    }
+    // While bytes are moving the same control means "stop", not "hide" — hiding
+    // would leave the transfer running and the cache file growing.
+    if (activeDownload.status === "downloading") {
+      cancelDownload(activeDownload.id);
+    } else {
       dismissDownload(activeDownload.id);
     }
-  }, [activeDownload, dismissDownload]);
+  }, [activeDownload, cancelDownload, dismissDownload]);
+
+  const handleOpen = useCallback(() => {
+    if (activeDownload) {
+      void openDownload(activeDownload.id);
+    }
+  }, [activeDownload, openDownload]);
+
+  const handleSave = useCallback(() => {
+    if (activeDownload) {
+      void saveDownload(activeDownload.id);
+    }
+  }, [activeDownload, saveDownload]);
+
+  // Safe-area inset is measured geometry, not a theme value.
+  const containerStyle = useMemo(
+    () => [styles.container, inlineUnistylesStyle({ bottom: insets.bottom + SPACING_ABOVE_INSET })],
+    [insets.bottom],
+  );
 
   if (!activeDownload) {
     return null;
@@ -69,39 +114,55 @@ export function DownloadToast() {
   return (
     <View style={containerStyle} pointerEvents="box-none">
       <View style={styles.toast}>
-        {activeDownload.status === "downloading" ? (
-          <LoadingSpinner size="small" color={theme.colors.foreground} />
-        ) : null}
-        {activeDownload.status === "complete" ? (
-          <Check size={18} color={theme.colors.primary} />
-        ) : null}
-        {activeDownload.status !== "downloading" && activeDownload.status !== "complete" ? (
-          <XCircle size={18} color={theme.colors.destructive} />
+        {isDownloading ? <ThemedSpinner size="small" /> : null}
+        {activeDownload.status === "complete" ? <ThemedCheck size={18} /> : null}
+        {!isDownloading && activeDownload.status !== "complete" ? (
+          <ThemedXCircle size={18} />
         ) : null}
         <View style={styles.textContainer}>
           <Text style={styles.fileName} numberOfLines={1}>
             {activeDownload.fileName}
           </Text>
           <Text style={styles.status}>{getDownloadStatusText(activeDownload, t)}</Text>
-          {activeDownload.status === "downloading" && activeDownload.progress && (
+          {activeDownload.actionMessage ? (
+            <Text style={styles.actionMessage} numberOfLines={2}>
+              {activeDownload.actionMessage}
+            </Text>
+          ) : null}
+          {isDownloading && activeDownload.progress && (
             <View style={styles.progressBar}>
               <ProgressFill percent={activeDownload.progress.percent} />
             </View>
           )}
+          {waitsForUser ? (
+            <View style={styles.actionsRow}>
+              <Pressable onPress={handleOpen} hitSlop={8} style={styles.actionButton}>
+                <Text style={styles.actionLabel}>{t("downloads.open")}</Text>
+              </Pressable>
+              <Pressable onPress={handleSave} hitSlop={8} style={styles.actionButton}>
+                <Text style={styles.actionLabel}>{t("downloads.save")}</Text>
+              </Pressable>
+            </View>
+          ) : null}
         </View>
-        {activeDownload.status !== "downloading" && (
-          <Pressable onPress={handleDismiss} hitSlop={8} style={styles.dismiss}>
-            <X size={16} color={theme.colors.foregroundMuted} />
-          </Pressable>
-        )}
+        <Pressable
+          onPress={handleDismiss}
+          hitSlop={8}
+          style={styles.dismiss}
+          accessibilityLabel={isDownloading ? t("downloads.cancel") : undefined}
+        >
+          <ThemedX size={16} />
+        </Pressable>
       </View>
     </View>
   );
 }
 
+const SPACING_ABOVE_INSET = 16;
+
 function ProgressFill({ percent }: { percent: number }) {
   const width: `${number}%` = `${Math.round(percent * 100)}%`;
-  const fillStyle = useMemo(() => [styles.progressFill, { width }], [width]);
+  const fillStyle = useMemo(() => [styles.progressFill, inlineUnistylesStyle({ width })], [width]);
   return <View style={fillStyle} />;
 }
 
@@ -151,5 +212,23 @@ const styles = StyleSheet.create((theme) => ({
   },
   dismiss: {
     padding: theme.spacing[1],
+  },
+  actionsRow: {
+    flexDirection: "row",
+    gap: theme.spacing[4],
+    marginTop: theme.spacing[1],
+  },
+  actionButton: {
+    paddingVertical: theme.spacing[1],
+    paddingRight: theme.spacing[2],
+  },
+  actionLabel: {
+    color: theme.colors.primary,
+    fontSize: theme.fontSize.sm,
+    fontWeight: theme.fontWeight.semibold,
+  },
+  actionMessage: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
   },
 }));
