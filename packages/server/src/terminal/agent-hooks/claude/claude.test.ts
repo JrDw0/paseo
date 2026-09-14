@@ -171,7 +171,8 @@ describe("Claude terminal agent hooks", () => {
     ).toLowerCase();
 
     for (const providerId of Object.keys(AGENT_HOOK_PROVIDERS)) {
-      expect(source).not.toContain(providerId);
+      // Token match: short ids like `pi` occur inside `api`, `pipe`, `pino`.
+      expect(source).not.toMatch(new RegExp(`\\b${providerId}\\b`));
     }
   });
 

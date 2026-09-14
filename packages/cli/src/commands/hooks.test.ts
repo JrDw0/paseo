@@ -37,6 +37,7 @@ interface RecordingFetch {
 const claudeProvider = AGENT_HOOK_PROVIDERS.claude;
 const codexProvider = AGENT_HOOK_PROVIDERS.codex;
 const opencodeProvider = AGENT_HOOK_PROVIDERS.opencode;
+const piProvider = AGENT_HOOK_PROVIDERS.pi;
 
 function createFetch(): RecordingFetch {
   const calls: FetchCall[] = [];
@@ -80,7 +81,8 @@ describe("runHooksCommand", () => {
     const source = readFileSync(new URL("./hooks.ts", import.meta.url), "utf8").toLowerCase();
 
     for (const providerId of Object.keys(AGENT_HOOK_PROVIDERS)) {
-      expect(source).not.toContain(providerId);
+      // Token match: short ids like `pi` occur inside `api`, `pipe`, `pino`.
+      expect(source).not.toMatch(new RegExp(`\\b${providerId}\\b`));
     }
   });
 
@@ -115,6 +117,17 @@ describe("runHooksCommand", () => {
     ["permission.replied", "running"],
   ])("maps OpenCode %s to %s", async (event, state) => {
     const send = await runHook(opencodeProvider.id, event);
+
+    expectPostedState(send, state);
+  });
+
+  it.each([
+    ["agent_start", "running"],
+    ["agent_settled", "idle"],
+    ["ui_prompt_start", "needs-input"],
+    ["ui_prompt_end", "running"],
+  ])("maps Pi %s to %s", async (event, state) => {
+    const send = await runHook(piProvider.id, event);
 
     expectPostedState(send, state);
   });
