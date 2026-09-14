@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { formatShortcut } from "@/utils/format-shortcut";
+import { MAC_TERMINAL_CHORDS, type MacTerminalChord } from "@/utils/terminal-keys";
 import {
   buildKeyboardShortcutHelpSections,
   buildEffectiveBindings,
@@ -1244,4 +1245,89 @@ describe("direct new-tab target shortcuts", () => {
       resolveShortcutKeysForAction("workspace-tab-target-agent", overrides, desktopNonMac),
     ).toEqual([["ctrl", "shift", "H"]]);
   });
+});
+
+// The terminal emulator encodes its own Cmd/Option chords (utils/terminal-keys.ts). This
+// handler listens on window in the capture phase and stops the event on a match, so any
+// binding that fires while the terminal is focused silently wins the chord. These cases
+// keep the two lists disjoint: a chord in the terminal table must never resolve here.
+const CODE_BY_KEY: Record<string, string> = {
+  ArrowLeft: "ArrowLeft",
+  ArrowRight: "ArrowRight",
+  ArrowUp: "ArrowUp",
+  ArrowDown: "ArrowDown",
+  Backspace: "Backspace",
+  Delete: "Delete",
+};
+
+interface TerminalChordCase {
+  label: string;
+  event: Partial<KeyboardShortcutInput>;
+  context: Partial<KeyboardShortcutContext>;
+}
+
+function terminalChordCase(
+  chord: MacTerminalChord,
+  shiftKey: boolean,
+  isDesktop: boolean,
+): TerminalChordCase {
+  const label = `${chord.command ? "Cmd+" : ""}${chord.option ? "Option+" : ""}${
+    shiftKey ? "Shift+" : ""
+  }${chord.key}`;
+
+  return {
+    label,
+    event: {
+      key: chord.key,
+      code: CODE_BY_KEY[chord.key] ?? chord.key,
+      metaKey: chord.command,
+      altKey: chord.option,
+      shiftKey,
+    },
+    context: { isMac: true, isDesktop, focusScope: "terminal" },
+  };
+}
+
+function terminalChordCases(): TerminalChordCase[] {
+  const cases: TerminalChordCase[] = [];
+  for (const chord of MAC_TERMINAL_CHORDS) {
+    for (const shiftKey of chord.allowShift ? [false, true] : [false]) {
+      for (const isDesktop of [true, false]) {
+        cases.push(terminalChordCase(chord, shiftKey, isDesktop));
+      }
+    }
+  }
+  return cases;
+}
+
+describe("terminal-owned chords", () => {
+  for (const testCase of terminalChordCases()) {
+    it(`leaves ${testCase.label} to the terminal`, () => {
+      const result = resolveShortcut({
+        event: testCase.event,
+        context: testCase.context,
+        bindings: buildEffectiveBindings({}),
+      });
+
+      expect(result.match).toBeNull();
+    });
+  }
+
+  // Non-vacuity: an ungated binding does fire in terminal scope, which is exactly how a
+  // chord would get stolen from the terminal.
+  it.each([
+    { key: "t", code: "KeyT", action: "workspace.tab.menu.open" },
+    { key: "ArrowLeft", code: "ArrowLeft", shiftKey: true, action: "workspace.pane.focus.left" },
+  ])(
+    "keeps $action for the app while the terminal is focused",
+    ({ key, code, shiftKey, action }) => {
+      const result = resolveShortcut({
+        event: { key, code, metaKey: true, shiftKey: shiftKey ?? false },
+        context: { isMac: true, isDesktop: true, focusScope: "terminal" },
+        bindings: buildEffectiveBindings({}),
+      });
+
+      expect(result.match?.action).toBe(action);
+    },
+  );
 });

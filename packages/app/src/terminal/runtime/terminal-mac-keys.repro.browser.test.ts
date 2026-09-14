@@ -11,10 +11,11 @@ vi.mock("@xterm/addon-webgl", () => ({
   },
 }));
 
-// macOS Cmd/Option arrows are encoded by the emulator runtime itself (xterm.js sends
-// nothing for Cmd arrows, and its Option-arrow CSI is unbound in zsh, leaking a bare
-// letter into the line). These tests drive the real xterm with keydown events and
-// assert the exact bytes that would reach the PTY.
+// macOS Cmd/Option chords are encoded by the emulator runtime itself (xterm.js sends
+// nothing for Cmd chords, and its Option chords land on `CSI 1;n D/C` sequences zsh leaves
+// unbound, leaking a bare letter into the line). utils/terminal-keys.ts owns the table;
+// these tests drive the real xterm with keydown events and assert the exact bytes that
+// would reach the PTY.
 
 interface TerminalKeyRecord {
   key: string;
@@ -141,6 +142,7 @@ const KEY = {
   Up: { key: "ArrowUp", keyCode: 38 },
   Down: { key: "ArrowDown", keyCode: 40 },
   Backspace: { key: "Backspace", keyCode: 8 },
+  Delete: { key: "Delete", keyCode: 46 },
 } as const;
 
 afterEach(() => {
@@ -186,6 +188,35 @@ describe("terminal mac arrow keys", () => {
     // xterm alone would emit a bare \x7f here, eating one character instead of the
     // whole line; macOS line editors bind Cmd+Delete to kill-line.
     expect(mounted.wire()).toBe("\x15");
+  });
+
+  it("sends Cmd+forward Delete to the PTY as Ctrl-K", async () => {
+    const mounted = createTerminalHost();
+    await waitForXterm();
+
+    fireKey(mounted.host, { ...KEY.Delete, metaKey: true });
+
+    expect(mounted.wire()).toBe("\x0b");
+  });
+
+  it("sends Option+Shift+Left/Right as the same word motions as Option+arrow", async () => {
+    const mounted = createTerminalHost();
+    await waitForXterm();
+
+    fireKey(mounted.host, { ...KEY.Left, altKey: true, shiftKey: true });
+    fireKey(mounted.host, { ...KEY.Right, altKey: true, shiftKey: true });
+
+    // xterm would send the unbound `CSI 1;4 D/C`, leaking a literal D/C into the line.
+    expect(mounted.wire()).toBe("\x1bb\x1bf");
+  });
+
+  it("sends Option+Delete to the PTY as Meta-d kill-word", async () => {
+    const mounted = createTerminalHost();
+    await waitForXterm();
+
+    fireKey(mounted.host, { ...KEY.Delete, altKey: true });
+
+    expect(mounted.wire()).toBe("\x1bd");
   });
 
   it("leaves shift-selection and unmodified arrows on their existing paths", async () => {

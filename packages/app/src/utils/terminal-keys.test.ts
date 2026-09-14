@@ -405,13 +405,39 @@ describe("resolveMacTerminalKeySequence", () => {
     expect(resolveMacTerminalKeySequence({ key: "Backspace", ...arrows({ meta: true }) })).toBe(
       "\x15",
     );
-    // Forward delete under the same intent.
+    // Forward delete kills the rest of the line, which is Ctrl-K.
     expect(resolveMacTerminalKeySequence({ key: "Delete", ...arrows({ meta: true }) })).toBe(
-      "\x15",
+      "\x0b",
     );
     // Cmd+Shift+Delete stays unclaimed for apps that bind it.
     expect(
       resolveMacTerminalKeySequence({ key: "Backspace", ...arrows({ meta: true, shift: true }) }),
+    ).toBeNull();
+  });
+
+  it("maps Option+Shift arrows to the same word motions as Option+arrow", () => {
+    // macOS keeps one motion for Option and Option+Shift; xterm's `CSI 1;4 D/C` is as
+    // unbound as `CSI 1;3 D/C`, so the trailing byte leaked into the line.
+    expect(
+      resolveMacTerminalKeySequence({ key: "ArrowLeft", ...arrows({ alt: true, shift: true }) }),
+    ).toBe("\x1bb");
+    expect(
+      resolveMacTerminalKeySequence({ key: "ArrowRight", ...arrows({ alt: true, shift: true }) }),
+    ).toBe("\x1bf");
+  });
+
+  it("maps Option+Delete to Meta-d kill-word", () => {
+    // xterm sends `CSI 3;3~`, which zle and readline leave unbound.
+    expect(resolveMacTerminalKeySequence({ key: "Delete", ...arrows({ alt: true }) })).toBe(
+      "\x1bd",
+    );
+    expect(
+      resolveMacTerminalKeySequence({ key: "Delete", ...arrows({ alt: true, shift: true }) }),
+    ).toBe("\x1bd");
+    // Option+Backspace stays with xterm: it already sends `ESC \x7f`, which zle and
+    // readline bind to backward-kill-word.
+    expect(
+      resolveMacTerminalKeySequence({ key: "Backspace", ...arrows({ alt: true }) }),
     ).toBeNull();
   });
 
