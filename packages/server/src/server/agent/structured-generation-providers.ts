@@ -3,17 +3,24 @@ import type {
   AgentProvider,
   ProviderSnapshotEntry,
 } from "./agent-sdk-types.js";
+import type { PaseoMetadataGeneration } from "@getpaseo/protocol/paseo-config-schema";
 import type { StructuredGenerationProvider } from "./agent-response-loop.js";
 import type { ProviderSnapshotManager } from "./provider-snapshot-manager.js";
 
+/**
+ * `agents.metadataGeneration` from config.json: which models to ask, plus the
+ * host-wide wording overrides handed to `buildMetadataPrompt`.
+ */
+export type StructuredGenerationMetadataConfig = PaseoMetadataGeneration & {
+  providers?: Array<{
+    provider: string;
+    model?: string;
+    thinkingOptionId?: string;
+  }>;
+};
+
 export interface StructuredGenerationDaemonConfig {
-  metadataGeneration?: {
-    providers?: Array<{
-      provider: string;
-      model?: string;
-      thinkingOptionId?: string;
-    }>;
-  };
+  metadataGeneration?: StructuredGenerationMetadataConfig;
 }
 
 export interface StructuredGenerationProviderIdentifier {

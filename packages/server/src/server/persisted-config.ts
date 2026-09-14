@@ -16,7 +16,10 @@ import {
   PluginSourceSchema,
   TerminalProfileSchema,
 } from "@getpaseo/protocol/messages";
-import { PaseoServicePortAllocationSchema } from "@getpaseo/protocol/paseo-config-schema";
+import {
+  PaseoMetadataGenerationEntrySchema,
+  PaseoServicePortAllocationSchema,
+} from "@getpaseo/protocol/paseo-config-schema";
 
 export const LogLevelSchema = z.enum(["trace", "debug", "info", "warn", "error", "fatal"]);
 export const LogFormatSchema = z.enum(["pretty", "json"]);
@@ -171,9 +174,16 @@ const StructuredGenerationProviderConfigSchema = z
   })
   .strict();
 
+// Host-wide metadata generation wording. Same key shape as a repo's
+// `paseo.json → metadataGeneration`, so a block can be moved between the two.
+// Strict on purpose: a typo here would otherwise silently disable the override.
 const AgentMetadataGenerationSchema = z
   .object({
     providers: z.array(StructuredGenerationProviderConfigSchema).optional(),
+    title: PaseoMetadataGenerationEntrySchema.optional(),
+    branchName: PaseoMetadataGenerationEntrySchema.optional(),
+    commitMessage: PaseoMetadataGenerationEntrySchema.optional(),
+    pullRequest: PaseoMetadataGenerationEntrySchema.optional(),
   })
   .strict();
 

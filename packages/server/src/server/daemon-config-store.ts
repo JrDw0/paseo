@@ -619,12 +619,20 @@ function mergeMutableAgentPatch(
   if (providerOverrides) next["providers"] = providerOverrides;
   else delete next["providers"];
 
+  // Wording overrides (`title`, `branchName`, `commitMessage`, `pullRequest`) live
+  // beside `providers`. Settings only ever patches `providers`, so the rest of the
+  // persisted block has to be spread through or saving a model selection deletes it.
+  const persistedMetadataGeneration = persistedAgents?.metadataGeneration;
   if (patch.metadataGeneration?.providers !== undefined) {
-    next["metadataGeneration"] = { providers: patch.metadataGeneration.providers };
-  } else if (removeProviders.length > 0 && persistedAgents?.metadataGeneration?.providers) {
+    next["metadataGeneration"] = {
+      ...persistedMetadataGeneration,
+      providers: patch.metadataGeneration.providers,
+    };
+  } else if (removeProviders.length > 0 && persistedMetadataGeneration?.providers) {
     const removed = new Set(removeProviders);
     next["metadataGeneration"] = {
-      providers: persistedAgents.metadataGeneration.providers.filter(
+      ...persistedMetadataGeneration,
+      providers: persistedMetadataGeneration.providers.filter(
         (entry) => !removed.has(entry.provider),
       ),
     };
