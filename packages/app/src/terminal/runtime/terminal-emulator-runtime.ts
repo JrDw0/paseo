@@ -103,6 +103,7 @@ interface TerminalEmulatorRuntimeDisposables {
   removeVisualViewportResize: () => void;
   clearFitTimeouts: () => void;
   removeFontListeners: () => void;
+  removeWheelGuard: () => void;
   removeTouchListeners: () => void;
   restoreDocumentStyles: () => void;
   restoreViewportStyles: () => void;
@@ -223,7 +224,8 @@ export class TerminalEmulatorRuntime {
   }
 
   // macOS owns Cmd/Option chords (arrows, Delete) at the terminal-emulator layer;
-  // xterm.js encodes none of them. See resolveMacTerminalKeySequence for the mapping.
+  // xterm.js encodes none of them. MAC_TERMINAL_CHORDS holds the mapping and the reason
+  // each byte was chosen.
   private dispatchMacKey(terminal: Terminal, event: KeyboardEvent): boolean {
     const sequence = resolveMacTerminalKeySequence({
       key: normalizeDomTerminalKey(event.key) ?? event.key,
@@ -519,6 +521,7 @@ export class TerminalEmulatorRuntime {
       return false;
     });
 
+    const removeWheelGuard = this.setupWheelGuard({ root: input.root });
     const removeTouchListeners = this.setupTouchScrollHandlers({
       root: input.root,
       host: input.host,
@@ -607,6 +610,7 @@ export class TerminalEmulatorRuntime {
       removeFontListeners: () => {
         fontSet?.removeEventListener?.("loadingdone", fontReadyHandler);
       },
+      removeWheelGuard,
       removeTouchListeners,
       restoreDocumentStyles,
       restoreViewportStyles,
@@ -636,6 +640,7 @@ export class TerminalEmulatorRuntime {
       disposables.removeVisualViewportResize();
       disposables.clearFitTimeouts();
       disposables.removeFontListeners();
+      disposables.removeWheelGuard();
       disposables.removeTouchListeners();
       disposables.disposeFitAddon();
       disposables.disposeWebglAddon();
@@ -1128,6 +1133,28 @@ export class TerminalEmulatorRuntime {
           previousViewportWebkitOverflowScrolling,
         );
       }
+    };
+  }
+
+  // xterm consumes a wheel event only when its scrollable element actually scrolled:
+  // `alwaysConsumeMouseWheel` is off and the Viewport never sets it. At a scroll boundary,
+  // over a buffer that fits the viewport, or in the alternate screen, the event keeps
+  // bubbling and the browser scroll-chains it into whatever Paseo container sits behind the
+  // terminal. Consume what the terminal left, so scrolling with the pointer over the
+  // terminal never moves the page. xterm's listener sits on a descendant, so it runs first
+  // and its `defaultPrevented` marks the events it took. preventDefault (not
+  // stopPropagation) keeps window-level wheel listeners, e.g. client activity tracking.
+  private setupWheelGuard(input: { root: HTMLDivElement }): () => void {
+    const handler = (event: WheelEvent): void => {
+      // Ctrl+wheel is trackpad pinch-zoom; leave it to the host.
+      if (event.ctrlKey || event.defaultPrevented) {
+        return;
+      }
+      event.preventDefault();
+    };
+    input.root.addEventListener("wheel", handler, { passive: false });
+    return () => {
+      input.root.removeEventListener("wheel", handler);
     };
   }
 
