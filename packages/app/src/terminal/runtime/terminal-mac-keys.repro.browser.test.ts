@@ -51,7 +51,9 @@ function createTerminalHost(): MountedTerminal {
 
   const inputs: string[] = [];
   const terminalKeys: TerminalKeyRecord[] = [];
-  const runtime = new TerminalEmulatorRuntime();
+  // Pin the platform: CI runs browser tests on Linux, and these assertions must not
+  // depend on the host OS.
+  const runtime = new TerminalEmulatorRuntime({ isMac: true });
   runtime.setCallbacks({
     callbacks: {
       onInput: (data) => {
@@ -67,9 +69,6 @@ function createTerminalHost(): MountedTerminal {
     host,
     initialSnapshot: null,
     scrollback: 10_000,
-    // Pin the platform: CI runs browser tests on Linux, and these assertions
-    // must not depend on the host OS.
-    isMac: true,
     theme: { background: "#0b0b0b", foreground: "#e6e6e6", cursor: "#e6e6e6" },
   });
 
