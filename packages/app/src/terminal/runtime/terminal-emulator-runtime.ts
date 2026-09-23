@@ -322,27 +322,7 @@ export class TerminalEmulatorRuntime {
         !event.altKey &&
         !event.metaKey
       ) {
-        const key = event.key.toLowerCase();
-
-        // Ctrl+C: copy selection to clipboard if text is selected, otherwise let xterm send SIGINT
-        if (key === "c" && terminal.hasSelection()) {
-          void navigator.clipboard.writeText(terminal.getSelection());
-          return false;
-        }
-
-        // Ctrl+V: paste from clipboard into terminal
-        if (key === "v") {
-          event.preventDefault();
-          void navigator.clipboard.readText().then((text) => {
-            if (text) {
-              terminal.paste(text);
-            }
-            return;
-          });
-          return false;
-        }
-
-        return true;
+        return this.dispatchNonMacClipboardKey(terminal, event);
       }
 
       const normalizedKey = normalizeDomTerminalKey(event.key);
@@ -435,7 +415,7 @@ export class TerminalEmulatorRuntime {
   // macOS owns Cmd/Option chords (arrows, Delete) at the terminal-emulator layer;
   // xterm.js encodes none of them. MAC_TERMINAL_CHORDS holds the mapping and the reason
   // each byte was chosen.
-  private dispatchMacKey(terminal: Terminal, event: KeyboardEvent): boolean {
+  private dispatchMacKey(terminal: Pick<Terminal, "input">, event: KeyboardEvent): boolean {
     const sequence = resolveMacTerminalKeySequence({
       key: normalizeDomTerminalKey(event.key) ?? event.key,
       ctrlKey: event.ctrlKey,
@@ -451,6 +431,37 @@ export class TerminalEmulatorRuntime {
     event.preventDefault();
     event.stopPropagation();
     terminal.input(sequence, true);
+    return true;
+  }
+
+  // Non-mac Ctrl+C/Ctrl+V. Returning true lets the caller hand the key back to xterm,
+  // which is what sends SIGINT for an unselected Ctrl+C; returning false consumes it so
+  // xterm never also sends the literal control byte. The caller must not fall through to
+  // the generic intercept for a bare Ctrl chord.
+  private dispatchNonMacClipboardKey(
+    terminal: Pick<Terminal, "hasSelection" | "getSelection" | "paste">,
+    event: KeyboardEvent,
+  ): boolean {
+    const key = event.key.toLowerCase();
+
+    // Ctrl+C: copy selection to clipboard if text is selected, otherwise let xterm send SIGINT
+    if (key === "c" && terminal.hasSelection()) {
+      void navigator.clipboard.writeText(terminal.getSelection());
+      return false;
+    }
+
+    // Ctrl+V: paste from clipboard into terminal
+    if (key === "v") {
+      event.preventDefault();
+      void navigator.clipboard.readText().then((text) => {
+        if (text) {
+          terminal.paste(text);
+        }
+        return;
+      });
+      return false;
+    }
+
     return true;
   }
 
