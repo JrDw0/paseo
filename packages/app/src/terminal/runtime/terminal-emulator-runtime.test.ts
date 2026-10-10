@@ -242,6 +242,7 @@ describe("terminal-emulator-runtime", () => {
         getSelection: () => "",
         paste: () => {},
         input: () => {},
+        scrollToBottom: () => {},
       });
       expect(passedToXterm).toBe(!opensFind);
       expect(findRequests).toBe(opensFind ? 1 : 0);

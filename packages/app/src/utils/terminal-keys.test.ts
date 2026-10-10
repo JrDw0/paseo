@@ -461,5 +461,7 @@ describe("resolveMacTerminalKeySequence", () => {
       resolveMacTerminalKeySequence({ key: "ArrowRight", ...arrows({ ctrl: true }) }),
     ).toBeNull();
     expect(resolveMacTerminalKeySequence({ key: "Enter", ...arrows({ meta: true }) })).toBeNull();
+    // Cmd plus an unmapped key stays with xterm and the app.
+    expect(resolveMacTerminalKeySequence({ key: "k", ...arrows({ meta: true }) })).toBeNull();
   });
 });

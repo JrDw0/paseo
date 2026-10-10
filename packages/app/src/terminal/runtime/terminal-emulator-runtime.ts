@@ -15,6 +15,7 @@ import {
 } from "@getpaseo/protocol/terminal-input-mode";
 import {
   type PendingTerminalModifiers,
+  hasPendingTerminalModifiers,
   isAppleHandheldPlatform,
   isTerminalModifierDomKey,
   mergeTerminalModifiers,
@@ -301,7 +302,12 @@ export class TerminalEmulatorRuntime {
   attachKeyEventHandler(
     terminal: Pick<
       Terminal,
-      "attachCustomKeyEventHandler" | "hasSelection" | "getSelection" | "paste" | "input"
+      | "attachCustomKeyEventHandler"
+      | "hasSelection"
+      | "getSelection"
+      | "paste"
+      | "input"
+      | "scrollToBottom"
     >,
   ): void {
     terminal.attachCustomKeyEventHandler((event) => {
@@ -357,7 +363,7 @@ export class TerminalEmulatorRuntime {
         ...modifiers,
       });
 
-      if (this.pendingModifiers.ctrl || this.pendingModifiers.shift || this.pendingModifiers.alt) {
+      if (hasPendingTerminalModifiers(this.pendingModifiers)) {
         this.callbacks.onPendingModifiersConsumed?.();
       }
 
@@ -415,7 +421,13 @@ export class TerminalEmulatorRuntime {
   // macOS owns Cmd/Option chords (arrows, Delete) at the terminal-emulator layer;
   // xterm.js encodes none of them. MAC_TERMINAL_CHORDS holds the mapping and the reason
   // each byte was chosen.
-  private dispatchMacKey(terminal: Pick<Terminal, "input">, event: KeyboardEvent): boolean {
+  private dispatchMacKey(
+    terminal: Pick<Terminal, "input" | "scrollToBottom">,
+    event: KeyboardEvent,
+  ): boolean {
+    if (hasPendingTerminalModifiers(this.pendingModifiers)) {
+      return false;
+    }
     const sequence = resolveMacTerminalKeySequence({
       key: normalizeDomTerminalKey(event.key) ?? event.key,
       ctrlKey: event.ctrlKey,
@@ -428,9 +440,13 @@ export class TerminalEmulatorRuntime {
       return false;
     }
 
+    // Through terminal.input() so the bytes take the same path as typed keys:
+    // onData -> callbacks.onInput, selection clearing included.
+    terminal.input(sequence, true);
+    // Chords act on the prompt, so a view parked in scrollback has to follow the cursor.
+    terminal.scrollToBottom();
     event.preventDefault();
     event.stopPropagation();
-    terminal.input(sequence, true);
     return true;
   }
 
