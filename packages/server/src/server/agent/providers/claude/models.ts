@@ -54,8 +54,14 @@ export async function getClaudeModelsWithSettings(
   claudeCodeVersion?: string,
   discoveredModelIds: ReadonlySet<string> = new Set(),
 ): Promise<AgentModelDefinition[]> {
+  const picker = await readClaudeModelPicker(logger, configDir);
+  if (picker.replacesBuiltInOptions) {
+    // The options are the whole list, as `claude /model` renders it.
+    return picker.models.map(resolveConfiguredClaudeModel);
+  }
+
   const hardcodedModels = getClaudeManifestModels(claudeCodeVersion, discoveredModelIds);
-  const settingsModels = await readClaudeSettingsModels(logger, configDir);
+  const settingsModels = [...picker.models, ...(await readClaudeSettingsModels(logger, configDir))];
   if (settingsModels.length === 0) {
     return hardcodedModels;
   }
@@ -143,6 +149,97 @@ function addSettingsModel(
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * `modelPicker` in settings.json is the block `claude /model` renders, written by routing tools
+ * such as cc switch in aggregate mode. Reading it keeps this picker aligned with the CLI across
+ * routing edits instead of tracking them by hand. The field is not Anthropic-documented, so every
+ * path here stays inert when the block is absent.
+ *
+ * This reader re-reads settings.json rather than threading state through `readClaudeSettingsModels`:
+ * one extra read of a small file per catalog refresh, in exchange for a patch that stays out of the
+ * existing reader.
+ */
+interface ClaudeModelPicker {
+  models: AgentModelDefinition[];
+  /**
+   * `modelPicker.replaceBuiltInOptions` — the options are the whole list, so the manifest and
+   * runtime discovery are both dropped. An empty picker has nothing to replace with, so the
+   * additive path takes over instead.
+   */
+  replacesBuiltInOptions: boolean;
+}
+
+async function readClaudeModelPicker(
+  logger: Logger,
+  configDir: string,
+): Promise<ClaudeModelPicker> {
+  const settingsPath = path.join(configDir, "settings.json");
+
+  let parsed: unknown;
+  try {
+    const rawSettings = await fs.readFile(settingsPath, "utf8");
+    parsed = JSON.parse(rawSettings);
+  } catch (error) {
+    logger.debug({ err: error, settingsPath }, "Failed to read Claude model picker options");
+    return { models: [], replacesBuiltInOptions: false };
+  }
+
+  const models: AgentModelDefinition[] = [];
+  if (!isRecord(parsed) || !isRecord(parsed.modelPicker)) {
+    return { models, replacesBuiltInOptions: false };
+  }
+
+  const picker = parsed.modelPicker;
+  const options = picker.options;
+  if (Array.isArray(options)) {
+    options.forEach((entry, index) => {
+      const settingsKey = `modelPicker.options[${index}]`;
+      if (!isRecord(entry)) {
+        logger.debug({ settingsPath, settingsKey }, "Claude model picker option is not an object");
+        return;
+      }
+      addModelPickerModel(models, entry, settingsKey);
+    });
+  } else if (options !== undefined) {
+    logger.debug({ settingsPath }, "Claude settings.json modelPicker.options is not an array");
+  }
+
+  return {
+    models,
+    replacesBuiltInOptions: picker.replaceBuiltInOptions === true && models.length > 0,
+  };
+}
+
+function addModelPickerModel(
+  models: AgentModelDefinition[],
+  entry: Record<string, unknown>,
+  settingsKey: string,
+): void {
+  if (typeof entry.model !== "string") {
+    return;
+  }
+
+  const id = entry.model.trim();
+  if (id.length === 0 || models.some((model) => model.id === id)) {
+    return;
+  }
+
+  models.push({
+    provider: "claude",
+    id,
+    label: modelPickerText(entry.label) ?? id,
+    description: modelPickerText(entry.description) ?? `From Claude settings.json ${settingsKey}`,
+  });
+}
+
+function modelPickerText(value: unknown): string | undefined {
+  if (typeof value !== "string") {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
 }
 
 /**
