@@ -165,6 +165,7 @@ function start(params: {
   fileName?: string;
   client: DaemonClient;
   daemonProfile?: HostProfile | undefined;
+  activeConnectionId?: string | null;
 }) {
   return import("@/stores/download-store").then(({ useDownloadStore }) =>
     useDownloadStore.getState().startDownload({
@@ -175,6 +176,7 @@ function start(params: {
       workspaceRoot: "/work",
       client: params.client,
       daemonProfile: params.daemonProfile === undefined ? RELAY_ONLY_PROFILE : params.daemonProfile,
+      activeConnectionId: params.activeConnectionId ?? null,
       requestFileDownloadToken: async () => ({
         token: null,
         fileName: null,
@@ -216,14 +218,33 @@ describe("download transport selection", () => {
     expect(fs.contentsOf("film.mp4")).toEqual(new Uint8Array([1, 1, 1, 2, 2, 2]));
   });
 
-  it("still streams when the host profile advertises a direct address", async () => {
+  it("still streams on native when the active connection is a direct address", async () => {
     const client = streamingClient({ size: 2, chunks: [payload(7, 2)] });
 
     await start({
       client: client as unknown as DaemonClient,
+      activeConnectionId: "tcp",
       daemonProfile: {
         connections: [
           { id: "tcp", type: "directTcp", host: "192.168.1.5", port: 6767 },
+          { id: "relay:relay.example", type: "relay", relayEndpoint: "relay.example" },
+        ],
+      } as unknown as HostProfile,
+    });
+
+    expect(client.streamFile).toHaveBeenCalledTimes(1);
+    expect((await latestDownload()).status).toBe("complete");
+  });
+
+  it("ignores a directTcp entry that is not the active connection", async () => {
+    const client = streamingClient({ size: 2, chunks: [payload(7, 2)] });
+
+    await start({
+      client: client as unknown as DaemonClient,
+      activeConnectionId: "relay:relay.example",
+      daemonProfile: {
+        connections: [
+          { id: "stale", type: "directTcp", host: "192.168.1.5", port: 6767 },
           { id: "relay:relay.example", type: "relay", relayEndpoint: "relay.example" },
         ],
       } as unknown as HostProfile,

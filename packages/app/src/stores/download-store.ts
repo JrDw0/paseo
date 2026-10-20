@@ -67,6 +67,8 @@ interface DownloadState {
     workspaceRoot: string;
     client: DaemonClient | null;
     daemonProfile: HostProfile | undefined;
+    /** Connection the host runtime is using right now; `null` while disconnected. */
+    activeConnectionId: string | null;
     requestFileDownloadToken: (path: string) => Promise<{
       token: string | null;
       fileName: string | null;
@@ -119,6 +121,7 @@ export const useDownloadStore = create<DownloadState>()((set, get) => ({
     workspaceRoot,
     client,
     daemonProfile,
+    activeConnectionId,
     requestFileDownloadToken,
   }) => {
     const id = generateDownloadId();
@@ -140,7 +143,7 @@ export const useDownloadStore = create<DownloadState>()((set, get) => ({
     downloadControllers.set(id, controller);
 
     try {
-      const downloadTarget = resolveDaemonDownloadTarget(daemonProfile);
+      const downloadTarget = resolveDaemonDownloadTarget(daemonProfile, activeConnectionId);
       const choice = chooseDownloadTransport({
         isNative,
         hasDirectTarget: downloadTarget !== null,
@@ -714,10 +717,18 @@ interface DownloadTarget {
   authCredentials: { username: string; password: string } | null;
 }
 
-/** Returns null when the host has no direct TCP connection (e.g. relay-only). */
-function resolveDaemonDownloadTarget(daemon?: HostProfile): DownloadTarget | null {
-  const connection = daemon?.connections.find((conn) => conn.type === "directTcp") ?? null;
-  if (!connection) {
+/**
+ * Returns null when the connection in use has no direct TCP address (relay, SSH,
+ * socket, pipe, or none yet). Matching the active connection matters: a stale
+ * `directTcp` entry in the profile would otherwise send the download to an
+ * address this device cannot reach while the relay session is perfectly healthy.
+ */
+function resolveDaemonDownloadTarget(
+  daemon: HostProfile | undefined,
+  activeConnectionId: string | null,
+): DownloadTarget | null {
+  const connection = daemon?.connections.find((conn) => conn.id === activeConnectionId) ?? null;
+  if (connection?.type !== "directTcp") {
     return null;
   }
 
