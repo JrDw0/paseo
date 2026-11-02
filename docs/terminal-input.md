@@ -42,8 +42,9 @@ firing. `src/terminal/runtime/terminal-wheel.browser.test.ts` covers both.
 `overscroll-behavior` on the legacy node does nothing. CSS will not contain the chain here,
 only consumption will.
 
-## Native needs the bundle
+## Native
 
-iOS and Android run the same runtime inside a WKWebView bundle committed at
-`packages/app/src/terminal/webview/terminal-emulator-webview-html.ts`. Runtime input changes
-without `npm run build:terminal-webview` ship to web and desktop only.
+iOS and Android render the grid through `packages/app/modules/paseo-terminal`; xterm there
+runs headless and only produces frames. Input still starts in this runtime, so the shortcut
+capture phase and the chord table apply unchanged. See
+[docs/terminal-rendering.md](terminal-rendering.md) for the native view.
