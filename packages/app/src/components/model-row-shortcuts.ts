@@ -26,10 +26,10 @@ export function resolveModelShortcutRows(input: {
   view: ModelBrowserView;
   providers: ProviderSelectorProvider[];
   normalizedQuery: string;
-  isSearchFocused: boolean;
-  searchAllOnFocus: boolean;
+  /** Same expansion rule the list uses, so digits and badges cannot disagree. */
+  showAllRows: boolean;
 }): ProviderSelectionModelRow[] {
-  const { view, providers, normalizedQuery, isSearchFocused, searchAllOnFocus } = input;
+  const { view, providers, normalizedQuery, showAllRows } = input;
 
   if (view.kind === "provider") {
     const provider = providers.find((entry) => entry.id === view.providerId);
@@ -39,7 +39,7 @@ export function resolveModelShortcutRows(input: {
   const allView = resolveModelBrowserAllView({
     providers,
     normalizedQuery,
-    isSearchFocused: searchAllOnFocus && isSearchFocused,
+    showAllRows,
   });
   return allView.kind === "searchResults" ? allView.rows : [];
 }

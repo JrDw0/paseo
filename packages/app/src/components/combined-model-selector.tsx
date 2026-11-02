@@ -148,8 +148,7 @@ export function CombinedModelSelector({
     isActiveComposer,
     view: browser.view,
     searchQuery: browser.searchQuery,
-    isSearchFocused: browser.isSearchFocused,
-    searchAllOnFocus: openedByShortcut,
+    showAllRows: openedByShortcut,
     desktopFixedHeight: browser.desktopFixedHeight,
     open: openFromShortcut,
     close: () => handleOpenChange(false),
@@ -233,7 +232,7 @@ export function CombinedModelSelector({
       onRetryProvider={onRetryProvider}
       isRetryingProvider={isRetryingProvider}
       scrolling={modelBrowserScrolling}
-      searchAllOnFocus={openedByShortcut}
+      expandAllRows={openedByShortcut}
       showRowShortcutBadges={!isCompact}
     />
   ) : (

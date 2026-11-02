@@ -53,15 +53,13 @@ const alphaView = { kind: "provider", providerId: "alpha", providerLabel: "Alpha
 function allRows(input?: {
   providers?: ProviderSelectorProvider[];
   normalizedQuery?: string;
-  isSearchFocused?: boolean;
-  searchAllOnFocus?: boolean;
+  showAllRows?: boolean;
 }) {
   return resolveModelShortcutRows({
     view: allView,
     providers: input?.providers ?? oneProvider,
     normalizedQuery: input?.normalizedQuery ?? "",
-    isSearchFocused: input?.isSearchFocused ?? true,
-    searchAllOnFocus: input?.searchAllOnFocus ?? true,
+    showAllRows: input?.showAllRows ?? true,
   });
 }
 
@@ -115,15 +113,14 @@ describe("model sheet shortcut rows", () => {
       view: alphaView,
       providers: twoProviders,
       normalizedQuery: "",
-      isSearchFocused: true,
-      searchAllOnFocus: true,
+      showAllRows: true,
     });
 
     expect([...buildModelRowShortcutIndex(rows).values()]).toEqual([1, 2]);
   });
 
   it("numbers nothing while the all view shows the provider browse root", () => {
-    const rows = allRows({ searchAllOnFocus: false, isSearchFocused: false });
+    const rows = allRows({ showAllRows: false });
     expect(rows).toEqual([]);
     expect(buildModelRowShortcutIndex(rows).size).toBe(0);
   });
@@ -142,8 +139,7 @@ describe("model sheet shortcut rows", () => {
         view: alphaView,
         providers,
         normalizedQuery: "",
-        isSearchFocused: true,
-        searchAllOnFocus: true,
+        showAllRows: true,
       }),
     ).toEqual([]);
   });

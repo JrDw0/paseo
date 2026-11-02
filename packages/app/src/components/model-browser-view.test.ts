@@ -155,17 +155,17 @@ describe("model browser all view", () => {
 
   it("browses providers while the query is empty", () => {
     expect(
-      resolveModelBrowserAllView({ providers, normalizedQuery: "", isSearchFocused: false }),
+      resolveModelBrowserAllView({ providers, normalizedQuery: "", showAllRows: false }),
     ).toEqual({
       kind: "browse",
     });
   });
 
-  it("shows every searchable model as soon as empty search receives focus", () => {
+  it("shows every searchable model while the rows are expanded", () => {
     const view = resolveModelBrowserAllView({
       providers,
       normalizedQuery: "",
-      isSearchFocused: true,
+      showAllRows: true,
     });
 
     expect(view.kind).toBe("searchResults");
@@ -177,11 +177,19 @@ describe("model browser all view", () => {
     ]);
   });
 
+  it("keeps the expanded rows independent of search focus", () => {
+    // The first click on a row blurs the search input. If the expansion rode on
+    // focus, the row would unmount before the click completes.
+    expect(
+      resolveModelBrowserAllView({ providers, normalizedQuery: "", showAllRows: true }).kind,
+    ).toBe("searchResults");
+  });
+
   it("ranks the same model label across every provider that offers it", () => {
     const view = resolveModelBrowserAllView({
       providers,
       normalizedQuery: "opus",
-      isSearchFocused: true,
+      showAllRows: true,
     });
 
     expect(view.kind).toBe("searchResults");
@@ -195,7 +203,7 @@ describe("model browser all view", () => {
     const view = resolveModelBrowserAllView({
       providers,
       normalizedQuery: "codex",
-      isSearchFocused: true,
+      showAllRows: true,
     });
 
     expect(view.kind === "searchResults" ? view.rows.map((row) => row.modelId) : []).toEqual([
@@ -208,7 +216,7 @@ describe("model browser all view", () => {
       resolveModelBrowserAllView({
         providers,
         normalizedQuery: "zzzz",
-        isSearchFocused: true,
+        showAllRows: true,
       }),
     ).toEqual({ kind: "noSearchMatches" });
   });
@@ -229,7 +237,7 @@ describe("model browser all view", () => {
       resolveModelBrowserAllView({
         providers: [loading, failed],
         normalizedQuery: "opus",
-        isSearchFocused: true,
+        showAllRows: true,
       }),
     ).toEqual({ kind: "noSearchMatches" });
   });

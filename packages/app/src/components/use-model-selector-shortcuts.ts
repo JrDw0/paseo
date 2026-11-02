@@ -26,9 +26,8 @@ interface UseModelSelectorShortcutsInput {
   isActiveComposer: boolean;
   view: ModelBrowserView;
   searchQuery: string;
-  isSearchFocused: boolean;
   /** Digits list every model instead of the provider drill-down. */
-  searchAllOnFocus: boolean;
+  showAllRows: boolean;
   /** Panel height the selector ships to its popover, before the shortcut grows it. */
   desktopFixedHeight?: number;
   /** Open the panel as if the shortcut had fired it. */
@@ -64,8 +63,7 @@ export function useModelSelectorShortcuts(
     isActiveComposer,
     view,
     searchQuery,
-    isSearchFocused,
-    searchAllOnFocus,
+    showAllRows,
     desktopFixedHeight,
     open,
     close,
@@ -91,10 +89,9 @@ export function useModelSelectorShortcuts(
         view,
         providers,
         normalizedQuery,
-        isSearchFocused,
-        searchAllOnFocus,
+        showAllRows,
       }),
-    [isSearchFocused, normalizedQuery, providers, searchAllOnFocus, view],
+    [normalizedQuery, providers, showAllRows, view],
   );
 
   useEffect(() => {
@@ -148,7 +145,7 @@ export function useModelSelectorShortcuts(
   });
 
   return {
-    desktopFixedHeight: searchAllOnFocus
+    desktopFixedHeight: showAllRows
       ? resolveModelListViewHeight(shortcutRows.length, MODEL_ROW_SHORTCUT_LIMIT)
       : desktopFixedHeight,
   };

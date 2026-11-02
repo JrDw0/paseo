@@ -188,6 +188,12 @@ interface ModelBrowserProps {
   scrolling?: "sheet" | "independent";
   /** Empty focused search shows all model rows instead of the browse root. */
   searchAllOnFocus?: boolean;
+  /**
+   * List every model for as long as the panel stays open, focused or not.
+   * Shortcut-opened panels need this: clicking a row blurs the search input, and
+   * collapsing to the browse root at that moment would eat the click.
+   */
+  expandAllRows?: boolean;
   /** Replaces provider rows only while the all-provider search is empty. */
   rootBrowseContent?: React.ReactNode;
   /** Hide the pinned Profiles section while still using rows for model matching. */
@@ -208,6 +214,7 @@ interface ModelBrowserContentProps extends Omit<ModelBrowserProps, "state" | "sc
   onDrillDown: (providerId: string, providerLabel: string) => void;
   scrolling: "sheet" | "independent";
   searchAllOnFocus: boolean;
+  expandAllRows: boolean;
   rootBrowseContent?: React.ReactNode;
 }
 
@@ -1390,6 +1397,7 @@ function ModelBrowserContent({
   isRetryingProvider = false,
   scrolling,
   searchAllOnFocus,
+  expandAllRows,
   rootBrowseContent,
   showProfilesSection = true,
   showRowShortcutBadges = false,
@@ -1407,14 +1415,15 @@ function ModelBrowserContent({
         : null,
     [providers, view],
   );
+  const showAllRows = expandAllRows || (searchAllOnFocus && isSearchFocused);
   const allView = useMemo(
     () =>
       resolveModelBrowserAllView({
         providers,
         normalizedQuery,
-        isSearchFocused: searchAllOnFocus && isSearchFocused,
+        showAllRows,
       }),
-    [isSearchFocused, normalizedQuery, providers, searchAllOnFocus],
+    [normalizedQuery, providers, showAllRows],
   );
   const hasResults = profiles !== null || providers.length > 0 || rootBrowseContent != null;
 
@@ -1531,6 +1540,7 @@ export function ModelBrowser({
   isRetryingProvider = false,
   scrolling = "sheet",
   searchAllOnFocus = false,
+  expandAllRows = false,
   rootBrowseContent,
   showProfilesSection,
   showRowShortcutBadges = false,
@@ -1555,6 +1565,7 @@ export function ModelBrowser({
       isRetryingProvider={isRetryingProvider}
       scrolling={scrolling}
       searchAllOnFocus={searchAllOnFocus}
+      expandAllRows={expandAllRows}
       rootBrowseContent={rootBrowseContent}
       showProfilesSection={showProfilesSection}
       showRowShortcutBadges={showRowShortcutBadges}

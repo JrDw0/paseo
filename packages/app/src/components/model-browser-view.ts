@@ -92,13 +92,19 @@ export type ModelBrowserAllView =
 export function resolveModelBrowserAllView({
   providers,
   normalizedQuery,
-  isSearchFocused,
+  showAllRows,
 }: {
   providers: ProviderSelectorProvider[];
   normalizedQuery: string;
-  isSearchFocused: boolean;
+  /**
+   * List every model even with an empty query. A shortcut-opened panel sets this
+   * for as long as it stays open. It cannot ride on search focus: the first
+   * click on a row blurs the search input, and swapping the rows out for the
+   * provider directory at that moment eats the click.
+   */
+  showAllRows: boolean;
 }): ModelBrowserAllView {
-  if (!normalizedQuery && !isSearchFocused) {
+  if (!normalizedQuery && !showAllRows) {
     return { kind: "browse" };
   }
   const allRows = getAllProviderModelRows(providers);
