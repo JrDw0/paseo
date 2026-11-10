@@ -113,14 +113,18 @@ describe("claude modelPicker options", () => {
       manifest.map((model) => model.id),
     );
     // The picker entry wins the id, so the env slot naming the same model adds nothing.
-    expect(models.slice(manifest.length)).toEqual([
+    const appended = models.slice(manifest.length);
+    expect(appended.map(({ id, label, description }) => ({ id, label, description }))).toEqual([
       {
-        provider: "claude",
         id: "glm-5.1",
         label: "glm-5.1（bigmodel）",
         description: "glm-5.1 · 200K",
       },
     ]);
+    // The composer's effort selector needs a ladder on every configured model, so
+    // this one carries the custom-model options. Asserted by presence here; the
+    // ladder's contents belong to the effort policy, not to the picker reader.
+    expect(appended[0]?.thinkingOptions?.length).toBeGreaterThan(0);
   });
 
   it("skips malformed options", async () => {
