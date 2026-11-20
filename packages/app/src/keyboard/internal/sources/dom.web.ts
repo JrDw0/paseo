@@ -21,7 +21,6 @@ export function attachDomKeyboardSource(handlers: KeyboardSourceHandlers): () =>
       focusScope: resolveKeyboardFocusScope({
         target: event.target,
         commandCenterOpen: handlers.commandCenterOpen(),
-        modelSelectorOpen: handlers.modelSelectorOpen(),
       }),
       captureFocusRestore() {
         const target = event.target instanceof Element ? event.target : null;

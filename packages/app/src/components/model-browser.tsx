@@ -35,11 +35,9 @@ import {
   type AgentProfilePickerRow as AgentProfilePickerRowModel,
   type AgentProfileSeed,
 } from "@/agent-profiles";
-import type { SheetHeader } from "@/components/adaptive-modal-sheet";
-import { buildModelRowShortcutIndex } from "@/components/model-row-shortcuts";
+import { SheetHeaderIconButton, type SheetHeader } from "@/components/adaptive-modal-sheet";
 import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
-import { Shortcut } from "@/components/ui/shortcut";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useProviderIcon } from "@/components/provider-icons";
 import { useIsCompactFormFactor } from "@/constants/layout";
@@ -59,12 +57,15 @@ import { useCurrentOverlayLayer } from "@/lib/overlay-root";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
 import {
   groupProfilesByProviderModel,
-  normalizeModelSearchQuery,
   resolveInitialModelBrowserView,
   resolveModelBrowserAllView,
-  resolveModelListViewHeight,
   type ModelBrowserView,
 } from "@/components/model-browser-view";
+
+const DESKTOP_PROVIDER_VIEW_MIN_HEIGHT = 220;
+const DESKTOP_PROVIDER_VIEW_MAX_HEIGHT = 400;
+const DESKTOP_PROVIDER_VIEW_BASE_HEIGHT = 80;
+const DESKTOP_MODEL_ROW_HEIGHT = 40;
 
 const ThemedAlertTriangle = withUnistyles(AlertTriangle);
 const ThemedCheck = withUnistyles(Check);
@@ -73,14 +74,13 @@ const ThemedLoadingSpinner = withUnistyles(LoadingSpinner);
 const ThemedPencil = withUnistyles(Pencil);
 const ThemedPlus = withUnistyles(Plus);
 const ThemedSearch = withUnistyles(Search);
-const ThemedSettings = withUnistyles(Settings);
 
 function ProviderSettingsAction({
-  accessibilityLabel,
+  label,
   provider,
   serverId,
 }: {
-  accessibilityLabel: string;
+  label: string;
   provider: string;
   serverId: string | null;
 }) {
@@ -91,40 +91,83 @@ function ProviderSettingsAction({
   }, [overlayParentLayer, provider, serverId]);
 
   return (
-    <Pressable
+    <SheetHeaderIconButton
+      icon={Settings}
+      label={label}
       onPress={handlePress}
       disabled={!serverId}
-      hitSlop={8}
-      style={iconButtonStyle}
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel}
       testID={`selector-header-settings-${provider}`}
-    >
-      <HeaderSettingsIcon disabled={!serverId} />
-    </Pressable>
+    />
   );
 }
 
-function AgentProfilesEditAction({ onPress }: { onPress: () => void }) {
-  const { t } = useTranslation();
+/**
+ * An icon button that explains itself in a tooltip on desktop hover. Tooltips
+ * never open on mobile, so native renders the shared gesture-aware pressable
+ * instead of a plain Pressable: inside the model list's independent scroll
+ * viewport (Android, wide windows) the native scroll gesture cancels a plain
+ * Pressable's touches and the button would never fire.
+ */
+function IconActionButton({
+  accessibilityLabel,
+  testID,
+  onPress,
+  style,
+  children,
+}: {
+  accessibilityLabel: string;
+  testID: string;
+  onPress: () => void;
+  style?:
+    | StyleProp<ViewStyle>
+    | ((state: PressableStateCallbackType & { hovered?: boolean }) => StyleProp<ViewStyle>);
+  children: React.ReactNode;
+}) {
+  if (isNative) {
+    return (
+      <ModelBrowserPressable
+        onPress={onPress}
+        hitSlop={8}
+        style={style}
+        accessibilityLabel={accessibilityLabel}
+        testID={testID}
+      >
+        {children}
+      </ModelBrowserPressable>
+    );
+  }
   return (
     <Tooltip delayDuration={250} enabledOnDesktop enabledOnMobile={false}>
       <TooltipTrigger asChild>
         <Pressable
           onPress={onPress}
           hitSlop={8}
-          style={iconButtonStyle}
+          style={style}
           accessibilityRole="button"
-          accessibilityLabel={t("modelSelector.editProfilesLabel")}
-          testID="model-profiles-edit"
+          accessibilityLabel={accessibilityLabel}
+          testID={testID}
         >
-          <ThemedPencil size={ICON_SIZE.xs} uniProps={foregroundExtraMutedMapping} />
+          {children}
         </Pressable>
       </TooltipTrigger>
       <TooltipContent side="top" align="center" offset={8}>
-        <Text style={styles.tooltipText}>{t("modelSelector.editProfilesLabel")}</Text>
+        <Text style={styles.tooltipText}>{accessibilityLabel}</Text>
       </TooltipContent>
     </Tooltip>
+  );
+}
+
+function AgentProfilesEditAction({ onPress }: { onPress: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <IconActionButton
+      onPress={onPress}
+      style={iconButtonStyle}
+      accessibilityLabel={t("modelSelector.editProfilesLabel")}
+      testID="model-profiles-edit"
+    >
+      <ThemedPencil size={ICON_SIZE.xs} uniProps={foregroundExtraMutedMapping} />
+    </IconActionButton>
   );
 }
 
@@ -138,10 +181,6 @@ const foregroundMutedMapping = (theme: Theme) => ({
 
 const foregroundExtraMutedMapping = (theme: Theme) => ({
   color: theme.colors.foregroundExtraMuted,
-});
-
-const headerSettingsMapping = (disabled: boolean) => (theme: Theme) => ({
-  color: disabled ? theme.colors.border : theme.colors.foregroundMuted,
 });
 
 interface ModelBrowserInput {
@@ -188,18 +227,10 @@ interface ModelBrowserProps {
   scrolling?: "sheet" | "independent";
   /** Empty focused search shows all model rows instead of the browse root. */
   searchAllOnFocus?: boolean;
-  /**
-   * List every model for as long as the panel stays open, focused or not.
-   * Shortcut-opened panels need this: clicking a row blurs the search input, and
-   * collapsing to the browse root at that moment would eat the click.
-   */
-  expandAllRows?: boolean;
   /** Replaces provider rows only while the all-provider search is empty. */
   rootBrowseContent?: React.ReactNode;
   /** Hide the pinned Profiles section while still using rows for model matching. */
   showProfilesSection?: boolean;
-  /** Digit-label the model rows, the keys that pick them while the sheet is open. */
-  showRowShortcutBadges?: boolean;
 }
 
 interface ModelBrowserContentProps extends Omit<ModelBrowserProps, "state" | "scrolling"> {
@@ -214,7 +245,6 @@ interface ModelBrowserContentProps extends Omit<ModelBrowserProps, "state" | "sc
   onDrillDown: (providerId: string, providerLabel: string) => void;
   scrolling: "sheet" | "independent";
   searchAllOnFocus: boolean;
-  expandAllRows: boolean;
   rootBrowseContent?: React.ReactNode;
 }
 
@@ -239,11 +269,6 @@ export function ModelProviderGlyph({
   return <Icon size={size} strokeWidth={strokeWidth} color={color} />;
 }
 
-function HeaderSettingsIcon({ disabled }: { disabled: boolean }) {
-  const uniProps = useMemo(() => headerSettingsMapping(disabled), [disabled]);
-  return <ThemedSettings size={ICON_SIZE.sm} uniProps={uniProps} />;
-}
-
 function iconButtonStyle({ hovered, pressed }: PressableStateCallbackType & { hovered?: boolean }) {
   return [
     styles.rowIconButton,
@@ -264,7 +289,14 @@ function resolveDesktopFixedHeight(
   view: ModelBrowserView,
   providers: ProviderSelectorProvider[],
 ): number {
-  return resolveModelListViewHeight(countModelsInView(view, providers));
+  const modelCount = countModelsInView(view, providers);
+  return Math.min(
+    Math.max(
+      DESKTOP_PROVIDER_VIEW_MIN_HEIGHT,
+      DESKTOP_PROVIDER_VIEW_BASE_HEIGHT + modelCount * DESKTOP_MODEL_ROW_HEIGHT,
+    ),
+    DESKTOP_PROVIDER_VIEW_MAX_HEIGHT,
+  );
 }
 
 export function useModelBrowser({
@@ -349,15 +381,11 @@ export function useModelBrowser({
       ),
       back: singleProviderView ? undefined : { onPress: showAll },
       actions: (
-        <View style={styles.headerActionRow}>
-          <ProviderSettingsAction
-            serverId={serverId}
-            provider={view.providerId}
-            accessibilityLabel={t("modelSelector.openProviderSettings", {
-              provider: view.providerLabel,
-            })}
-          />
-        </View>
+        <ProviderSettingsAction
+          serverId={serverId}
+          provider={view.providerId}
+          label={t("modelSelector.openProviderSettings", { provider: view.providerLabel })}
+        />
       ),
       search: {
         onChange: handleSearchQueryChange,
@@ -422,6 +450,10 @@ export function useModelBrowser({
     reset,
     drillDown,
   };
+}
+
+function normalizeSearchQuery(value: string): string {
+  return value.trim().toLowerCase();
 }
 
 interface ModelBrowserPressableProps {
@@ -634,24 +666,14 @@ function ModelRowProfileAction({
     [visible],
   );
   return (
-    <Tooltip delayDuration={250} enabledOnDesktop enabledOnMobile={false}>
-      <TooltipTrigger asChild>
-        <Pressable
-          onPress={onPress}
-          hitSlop={8}
-          style={pressableStyle}
-          pointerEvents={visible ? "auto" : "none"}
-          accessibilityRole="button"
-          accessibilityLabel={label}
-          testID={testID}
-        >
-          {children}
-        </Pressable>
-      </TooltipTrigger>
-      <TooltipContent side="top" align="center" offset={8}>
-        <Text style={styles.tooltipText}>{label}</Text>
-      </TooltipContent>
-    </Tooltip>
+    <IconActionButton
+      onPress={onPress}
+      style={pressableStyle}
+      accessibilityLabel={label}
+      testID={testID}
+    >
+      {children}
+    </IconActionButton>
   );
 }
 
@@ -660,7 +682,6 @@ function ModelRow({
   serverId,
   isSelected,
   showProviderLabel = false,
-  shortcutNumber = null,
   onPress,
   profiledRows,
   onCreateProfile,
@@ -671,8 +692,6 @@ function ModelRow({
   serverId: string | null;
   isSelected: boolean;
   showProviderLabel?: boolean;
-  /** Digit that picks this row, or null when the row carries no digit. */
-  shortcutNumber?: number | null;
   onPress: () => void;
   profiledRows: AgentProfilePickerRowModel[];
   onCreateProfile?: (seed: AgentProfileSeed) => void;
@@ -809,7 +828,6 @@ function ModelRow({
                 <ThemedCheck size={ICON_SIZE.sm} uniProps={foregroundMutedMapping} />
               ) : null}
             </View>
-            {shortcutNumber !== null ? <Shortcut keys={[String(shortcutNumber)]} /> : null}
             {profileAction ? <View style={styles.rowIconButton} /> : null}
           </View>
         </View>
@@ -830,7 +848,6 @@ function SelectableModelRow({
   serverId,
   isSelected,
   showProviderLabel,
-  shortcutNumber,
   onSelect,
   profiledRows,
   onCreateProfile,
@@ -841,7 +858,6 @@ function SelectableModelRow({
   serverId: string | null;
   isSelected: boolean;
   showProviderLabel?: boolean;
-  shortcutNumber?: number | null;
   onSelect: (provider: string, modelId: string) => void;
   profiledRows: AgentProfilePickerRowModel[];
   onCreateProfile?: (seed: AgentProfileSeed) => void;
@@ -857,7 +873,6 @@ function SelectableModelRow({
       serverId={serverId}
       isSelected={isSelected}
       showProviderLabel={showProviderLabel}
-      shortcutNumber={shortcutNumber}
       onPress={handlePress}
       profiledRows={profiledRows}
       onCreateProfile={onCreateProfile}
@@ -1136,8 +1151,6 @@ function IndependentProviderList({ children }: { children: React.ReactNode }) {
   );
 }
 
-const EMPTY_SHORTCUT_INDEX: Map<string, number> = new Map();
-
 function ModelRowList({
   rows,
   serverId,
@@ -1145,7 +1158,6 @@ function ModelRowList({
   selectedModel,
   onSelect,
   showProviderLabel = false,
-  showShortcutBadges = false,
   header,
   scrolling,
   profiledLookup,
@@ -1159,8 +1171,6 @@ function ModelRowList({
   selectedModel: string;
   onSelect: (provider: string, modelId: string) => void;
   showProviderLabel?: boolean;
-  /** Label the first rows with the digit that picks them. */
-  showShortcutBadges?: boolean;
   header?: React.ReactElement;
   scrolling: "sheet" | "independent";
   profiledLookup: Map<string, AgentProfilePickerRowModel[]>;
@@ -1169,10 +1179,6 @@ function ModelRowList({
   onEditProfiles?: () => void;
 }) {
   const isCompact = useIsCompactFormFactor();
-  const shortcutIndex = useMemo(
-    () => (showShortcutBadges ? buildModelRowShortcutIndex(rows) : EMPTY_SHORTCUT_INDEX),
-    [rows, showShortcutBadges],
-  );
   const renderItem = useCallback(
     ({ item }: { item: ProviderSelectionModelRow }) => (
       <SelectableModelRow
@@ -1180,7 +1186,6 @@ function ModelRowList({
         serverId={serverId}
         isSelected={item.provider === selectedProvider && item.modelId === selectedModel}
         showProviderLabel={showProviderLabel}
-        shortcutNumber={shortcutIndex.get(item.favoriteKey) ?? null}
         onSelect={onSelect}
         profiledRows={profiledLookup.get(`${item.provider}:${item.modelId}`) ?? []}
         onCreateProfile={onCreateProfile}
@@ -1198,7 +1203,6 @@ function ModelRowList({
       selectedProvider,
       serverId,
       showProviderLabel,
-      shortcutIndex,
     ],
   );
   const keyExtractor = useCallback((row: ProviderSelectionModelRow) => row.favoriteKey, []);
@@ -1288,7 +1292,6 @@ function ProviderModelBrowserContent({
   onRetryProvider,
   isRetryingProvider,
   scrolling,
-  showRowShortcutBadges = false,
 }: {
   serverId: string | null;
   view: Extract<ModelBrowserView, { kind: "provider" }>;
@@ -1307,7 +1310,6 @@ function ProviderModelBrowserContent({
   onRetryProvider?: (provider: AgentProvider) => void;
   isRetryingProvider: boolean;
   scrolling: "sheet" | "independent";
-  showRowShortcutBadges: boolean;
 }) {
   const { t } = useTranslation();
   const visibleRows = useMemo(
@@ -1371,7 +1373,6 @@ function ProviderModelBrowserContent({
       onSelect={onSelect}
       header={profileHeader}
       scrolling={scrolling}
-      showShortcutBadges={showRowShortcutBadges}
       profiledLookup={profiledLookup}
       onCreateProfile={onCreateProfile}
       onEditProfile={onEditProfile}
@@ -1399,13 +1400,11 @@ function ModelBrowserContent({
   isRetryingProvider = false,
   scrolling,
   searchAllOnFocus,
-  expandAllRows,
   rootBrowseContent,
   showProfilesSection = true,
-  showRowShortcutBadges = false,
 }: ModelBrowserContentProps) {
   const { t } = useTranslation();
-  const normalizedQuery = useMemo(() => normalizeModelSearchQuery(searchQuery), [searchQuery]);
+  const normalizedQuery = useMemo(() => normalizeSearchQuery(searchQuery), [searchQuery]);
   const profiledLookup = useMemo(
     () => groupProfilesByProviderModel(profiles?.rows ?? []),
     [profiles],
@@ -1417,15 +1416,14 @@ function ModelBrowserContent({
         : null,
     [providers, view],
   );
-  const showAllRows = expandAllRows || (searchAllOnFocus && isSearchFocused);
   const allView = useMemo(
     () =>
       resolveModelBrowserAllView({
         providers,
         normalizedQuery,
-        showAllRows,
+        isSearchFocused: searchAllOnFocus && isSearchFocused,
       }),
-    [normalizedQuery, providers, showAllRows],
+    [isSearchFocused, normalizedQuery, providers, searchAllOnFocus],
   );
   const hasResults = profiles !== null || providers.length > 0 || rootBrowseContent != null;
 
@@ -1449,7 +1447,6 @@ function ModelBrowserContent({
         onRetryProvider={onRetryProvider}
         isRetryingProvider={isRetryingProvider}
         scrolling={scrolling}
-        showRowShortcutBadges={showRowShortcutBadges}
       />
     );
   }
@@ -1474,7 +1471,6 @@ function ModelBrowserContent({
         selectedModel={selectedModel}
         onSelect={onSelect}
         showProviderLabel
-        showShortcutBadges={showRowShortcutBadges}
         scrolling={scrolling}
         profiledLookup={profiledLookup}
         onCreateProfile={onCreateProfile}
@@ -1542,10 +1538,8 @@ export function ModelBrowser({
   isRetryingProvider = false,
   scrolling = "sheet",
   searchAllOnFocus = false,
-  expandAllRows = false,
   rootBrowseContent,
   showProfilesSection,
-  showRowShortcutBadges = false,
 }: ModelBrowserProps) {
   return (
     <ModelBrowserContent
@@ -1567,20 +1561,13 @@ export function ModelBrowser({
       isRetryingProvider={isRetryingProvider}
       scrolling={scrolling}
       searchAllOnFocus={searchAllOnFocus}
-      expandAllRows={expandAllRows}
       rootBrowseContent={rootBrowseContent}
       showProfilesSection={showProfilesSection}
-      showRowShortcutBadges={showRowShortcutBadges}
     />
   );
 }
 
 const styles = StyleSheet.create((theme) => ({
-  headerActionRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[1],
-  },
   profilesContainer: {
     backgroundColor: theme.colors.surface1,
     borderBottomWidth: 1,
@@ -1717,8 +1704,10 @@ const styles = StyleSheet.create((theme) => ({
   rowIconButtonPressed: {
     backgroundColor: theme.colors.surface1,
   },
+  // Hidden in style so every pressable branch that applies the style also stops taking taps.
   profileActionHidden: {
     opacity: 0,
+    pointerEvents: "none",
   },
   emptyState: {
     padding: theme.spacing[4],

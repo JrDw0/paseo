@@ -1,38 +1,27 @@
 import { create } from "zustand";
+import type { CommandCenterTab } from "@/command-center/tabs";
 import type { SidebarShortcutWorkspaceTarget } from "@/utils/sidebar-shortcuts";
 
 const SHORTCUT_BADGE_DELAY_MS = 150;
 
-export type CommandCenterScope = "files" | null;
-
 interface KeyboardShortcutsState {
   commandCenterOpen: boolean;
-  commandCenterScope: CommandCenterScope;
+  /** The tab the open command center shows. Every opening starts on the tab it asks for. */
+  commandCenterTab: CommandCenterTab;
   shortcutsDialogOpen: boolean;
   capturingShortcut: boolean;
   altDown: boolean;
   cmdOrCtrlDown: boolean;
   showShortcutBadges: boolean;
-  /**
-   * Handler id of the composer model selector that owns digit keys right now, or
-   * null. Its panel answers the same chord the workspace/tab jump shortcuts use,
-   * so the shortcut engine has to know the panel holds focus. Only a selector
-   * inside a live composer claims it — the selector on the settings and schedule
-   * forms never does. Ownership, not a boolean, so a second selector mounting
-   * while one is open cannot knock it off.
-   */
-  modelSelectorOwner: string | null;
   /** Sidebar-visible workspace targets (up to 9), in top-to-bottom visual order. */
   sidebarShortcutWorkspaceTargets: SidebarShortcutWorkspaceTarget[];
 
-  setCommandCenterOpen: (open: boolean, scope?: CommandCenterScope) => void;
-  setCommandCenterScope: (scope: CommandCenterScope) => void;
+  setCommandCenterOpen: (open: boolean, tab?: CommandCenterTab) => void;
+  setCommandCenterTab: (tab: CommandCenterTab) => void;
   setShortcutsDialogOpen: (open: boolean) => void;
   setCapturingShortcut: (capturing: boolean) => void;
   setAltDown: (down: boolean) => void;
   setCmdOrCtrlDown: (down: boolean) => void;
-  claimModelSelectorOwner: (owner: string) => void;
-  releaseModelSelectorOwner: (owner: string) => void;
   setSidebarShortcutWorkspaceTargets: (targets: SidebarShortcutWorkspaceTarget[]) => void;
   resetModifiers: () => void;
 }
@@ -62,18 +51,17 @@ function updateBadgeTimer(
 
 export const useKeyboardShortcutsStore = create<KeyboardShortcutsState>((set, get) => ({
   commandCenterOpen: false,
-  commandCenterScope: null,
+  commandCenterTab: "all",
   shortcutsDialogOpen: false,
   capturingShortcut: false,
   altDown: false,
   cmdOrCtrlDown: false,
   showShortcutBadges: false,
-  modelSelectorOwner: null,
   sidebarShortcutWorkspaceTargets: [],
 
-  setCommandCenterOpen: (open, scope = null) =>
-    set({ commandCenterOpen: open, commandCenterScope: open ? scope : null }),
-  setCommandCenterScope: (scope) => set({ commandCenterScope: scope }),
+  setCommandCenterOpen: (open, tab = "all") =>
+    set({ commandCenterOpen: open, commandCenterTab: open ? tab : "all" }),
+  setCommandCenterTab: (tab) => set({ commandCenterTab: tab }),
   setShortcutsDialogOpen: (open) => set({ shortcutsDialogOpen: open }),
   setCapturingShortcut: (capturing) => set({ capturingShortcut: capturing }),
   setAltDown: (down) => {
@@ -86,11 +74,6 @@ export const useKeyboardShortcutsStore = create<KeyboardShortcutsState>((set, ge
   },
   setSidebarShortcutWorkspaceTargets: (targets) =>
     set({ sidebarShortcutWorkspaceTargets: targets }),
-  claimModelSelectorOwner: (owner) => set({ modelSelectorOwner: owner }),
-  releaseModelSelectorOwner: (owner) => {
-    if (get().modelSelectorOwner !== owner) return;
-    set({ modelSelectorOwner: null });
-  },
   resetModifiers: () => {
     set({ altDown: false, cmdOrCtrlDown: false });
     updateBadgeTimer(set, get);

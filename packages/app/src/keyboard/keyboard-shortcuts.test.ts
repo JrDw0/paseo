@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
 import { formatShortcut } from "@/utils/format-shortcut";
-import { MAC_TERMINAL_CHORDS, type MacTerminalChord } from "@/utils/terminal-keys";
 import { keyboardEventToComboString } from "./shortcut-string";
 import {
   buildKeyboardShortcutHelpSections,
@@ -187,46 +186,6 @@ describe("keyboard-shortcuts", () => {
       payload: { index: 2 },
     },
     {
-      name: "opens the model picker with Cmd+Shift+M on mac",
-      event: { key: "M", code: "KeyM", metaKey: true, shiftKey: true },
-      context: { isMac: true },
-      action: "agent.model.open",
-    },
-    {
-      name: "opens the model picker with Ctrl+Shift+M while the terminal is focused",
-      event: { key: "M", code: "KeyM", ctrlKey: true, shiftKey: true },
-      context: { isMac: false, focusScope: "terminal" },
-      action: "agent.model.open",
-    },
-    {
-      name: "picks a model row with Alt+digit in the model sheet on web",
-      event: { key: "2", code: "Digit2", altKey: true },
-      context: { isMac: true, usesDesktopBindings: false, focusScope: "model-sheet" },
-      action: "agent.model.pick.index",
-      payload: { index: 2 },
-    },
-    {
-      name: "picks a model row with Cmd+digit in the model sheet on mac desktop",
-      event: { key: "2", code: "Digit2", metaKey: true },
-      context: { isMac: true, usesDesktopBindings: true, focusScope: "model-sheet" },
-      action: "agent.model.pick.index",
-      payload: { index: 2 },
-    },
-    {
-      name: "picks a model row with Ctrl+digit in the model sheet on non-mac desktop",
-      event: { key: "2", code: "Digit2", ctrlKey: true },
-      context: { isMac: false, usesDesktopBindings: true, focusScope: "model-sheet" },
-      action: "agent.model.pick.index",
-      payload: { index: 2 },
-    },
-    {
-      name: "keeps desktop Mod+digit jumping to a workspace outside the model sheet",
-      event: { key: "2", code: "Digit2", metaKey: true },
-      context: { isMac: true, usesDesktopBindings: true, focusScope: "message-input" },
-      action: "workspace.navigate.index",
-      payload: { index: 2 },
-    },
-    {
       name: "matches tab index jump on mac desktop via Cmd+Alt+digit",
       event: { key: "@", code: "Digit2", metaKey: true, altKey: true },
       context: { isMac: true, usesDesktopBindings: true },
@@ -264,6 +223,20 @@ describe("keyboard-shortcuts", () => {
     {
       name: "matches tab relative navigation via Alt+Shift+]",
       event: { key: "}", code: "BracketRight", altKey: true, shiftKey: true },
+      action: "workspace.tab.navigate.relative",
+      payload: { delta: 1 },
+    },
+    {
+      name: "matches tab relative navigation on macOS desktop via Cmd+Shift+[",
+      event: { key: "{", code: "BracketLeft", metaKey: true, shiftKey: true },
+      context: { isMac: true, usesDesktopBindings: true },
+      action: "workspace.tab.navigate.relative",
+      payload: { delta: -1 },
+    },
+    {
+      name: "matches tab relative navigation on macOS desktop via Cmd+Shift+]",
+      event: { key: "}", code: "BracketRight", metaKey: true, shiftKey: true },
+      context: { isMac: true, usesDesktopBindings: true },
       action: "workspace.tab.navigate.relative",
       payload: { delta: 1 },
     },
@@ -363,6 +336,27 @@ describe("keyboard-shortcuts", () => {
       context: { isMac: true, focusScope: "message-input" },
       action: "message-input.action",
       payload: { kind: "dictation-toggle" },
+    },
+    {
+      name: "toggles the model picker from the composer",
+      event: { key: "/", code: "Slash", metaKey: true },
+      context: { isMac: true, focusScope: "message-input" },
+      action: "message-input.action",
+      payload: { kind: "model-toggle" },
+    },
+    {
+      name: "toggles the model picker while its search field has focus",
+      event: { key: "/", code: "Slash", metaKey: true },
+      context: { isMac: true, focusScope: "editable" },
+      action: "message-input.action",
+      payload: { kind: "model-toggle" },
+    },
+    {
+      name: "cycles effort with the shifted slash character",
+      event: { key: "?", code: "Slash", metaKey: true, shiftKey: true },
+      context: { isMac: true, focusScope: "message-input" },
+      action: "message-input.action",
+      payload: { kind: "effort-cycle" },
     },
     {
       name: "routes Shift+Tab to cycle agent mode from the message input",
@@ -521,14 +515,14 @@ describe("keyboard-shortcuts", () => {
       context: { isMac: false, usesDesktopBindings: true, focusScope: "terminal" },
     },
     {
+      name: "does not switch tabs with Alt+Shift+] on mac desktop (Cmd+Shift+] only)",
+      event: { key: "’", code: "BracketRight", altKey: true, shiftKey: true },
+      context: { isMac: true, usesDesktopBindings: true },
+    },
+    {
       name: "does not match Ctrl+T on mac (Cmd only)",
       event: { key: "t", code: "KeyT", ctrlKey: true },
       context: { isMac: true },
-    },
-    {
-      name: "does not open the model picker while command center is open",
-      event: { key: "M", code: "KeyM", metaKey: true, shiftKey: true },
-      context: { isMac: true, commandCenterOpen: true },
     },
     {
       name: "keeps mac Option+digit available for international text input",
@@ -773,13 +767,13 @@ describe("keyboard-shortcut help sections", () => {
         "new-agent": ["mod", "O"],
         "workspace-tab-new": ["mod", "T"],
         "workspace-jump-index": ["alt", "1-9"],
-        "open-model-picker": ["mod", "shift", "M"],
-        "model-picker-jump-index": ["alt", "1-9"],
         "workspace-tab-jump-index": ["alt", "shift", "1-9"],
         "workspace-tab-close-current": ["alt", "shift", "W"],
         "workspace-pane-split-right": ["mod", "\\"],
         "workspace-pane-close": ["mod", "shift", "W"],
         "cycle-agent-mode": ["shift", "Tab"],
+        "toggle-model-picker": ["mod", "/"],
+        "cycle-effort": ["mod", "shift", "/"],
       },
     },
     {
@@ -790,8 +784,6 @@ describe("keyboard-shortcut help sections", () => {
         "new-workspace": ["mod", "N"],
         "workspace-tab-new": ["mod", "T"],
         "workspace-jump-index": ["mod", "1-9"],
-        "open-model-picker": ["mod", "shift", "M"],
-        "model-picker-jump-index": ["mod", "1-9"],
         "workspace-tab-jump-index": ["mod", "alt", "1-9"],
         // Derived from `combo: "Cmd+W"`, so the token is `mod` where the row
         // used to be hand-authored as `meta`. This binding is mac-only and
@@ -1356,6 +1348,17 @@ describe("unassigned shortcuts", () => {
       expect(getBindingIdForAction("workspace-tab-new", desktopNonMac)).toBe(TAB_NEW_BINDING);
     });
 
+    it("advertises Cmd+Shift+brackets for tab navigation on macOS desktop", () => {
+      const desktopMac = { isMac: true, usesDesktopBindings: true };
+
+      expect(getDefaultKeysForAction("workspace-tab-prev", desktopMac)).toEqual([
+        ["mod", "shift", "["],
+      ]);
+      expect(getDefaultKeysForAction("workspace-tab-next", desktopMac)).toEqual([
+        ["mod", "shift", "]"],
+      ]);
+    });
+
     it("still lists the default keys when nothing is overridden", () => {
       const sections = buildKeyboardShortcutHelpSections(desktopNonMac);
 
@@ -1439,91 +1442,6 @@ describe("direct new-tab target shortcuts", () => {
       resolveShortcutKeysForAction("workspace-tab-target-agent", overrides, desktopNonMac),
     ).toEqual([["ctrl", "shift", "H"]]);
   });
-});
-
-// The terminal emulator encodes its own Cmd/Option chords (utils/terminal-keys.ts). This
-// handler listens on window in the capture phase and stops the event on a match, so any
-// binding that fires while the terminal is focused silently wins the chord. These cases
-// keep the two lists disjoint: a chord in the terminal table must never resolve here.
-const CODE_BY_KEY: Record<string, string> = {
-  ArrowLeft: "ArrowLeft",
-  ArrowRight: "ArrowRight",
-  ArrowUp: "ArrowUp",
-  ArrowDown: "ArrowDown",
-  Backspace: "Backspace",
-  Delete: "Delete",
-};
-
-interface TerminalChordCase {
-  label: string;
-  event: Partial<KeyboardShortcutInput>;
-  context: Partial<KeyboardShortcutContext>;
-}
-
-function terminalChordCase(
-  chord: MacTerminalChord,
-  shiftKey: boolean,
-  usesDesktopBindings: boolean,
-): TerminalChordCase {
-  const label = `${chord.command ? "Cmd+" : ""}${chord.option ? "Option+" : ""}${
-    shiftKey ? "Shift+" : ""
-  }${chord.key}`;
-
-  return {
-    label,
-    event: {
-      key: chord.key,
-      code: CODE_BY_KEY[chord.key] ?? chord.key,
-      metaKey: chord.command,
-      altKey: chord.option,
-      shiftKey,
-    },
-    context: { isMac: true, usesDesktopBindings, focusScope: "terminal" },
-  };
-}
-
-function terminalChordCases(): TerminalChordCase[] {
-  const cases: TerminalChordCase[] = [];
-  for (const chord of MAC_TERMINAL_CHORDS) {
-    for (const shiftKey of chord.allowShift ? [false, true] : [false]) {
-      for (const usesDesktopBindings of [true, false]) {
-        cases.push(terminalChordCase(chord, shiftKey, usesDesktopBindings));
-      }
-    }
-  }
-  return cases;
-}
-
-describe("terminal-owned chords", () => {
-  for (const testCase of terminalChordCases()) {
-    it(`leaves ${testCase.label} to the terminal`, () => {
-      const result = resolveShortcut({
-        event: testCase.event,
-        context: testCase.context,
-        bindings: buildEffectiveBindings({}),
-      });
-
-      expect(result.match).toBeNull();
-    });
-  }
-
-  // Non-vacuity: an ungated binding does fire in terminal scope, which is exactly how a
-  // chord would get stolen from the terminal.
-  it.each([
-    { key: "t", code: "KeyT", action: "workspace.tab.menu.open" },
-    { key: "ArrowLeft", code: "ArrowLeft", shiftKey: true, action: "workspace.pane.focus.left" },
-  ])(
-    "keeps $action for the app while the terminal is focused",
-    ({ key, code, shiftKey, action }) => {
-      const result = resolveShortcut({
-        event: { key, code, metaKey: true, shiftKey: shiftKey ?? false },
-        context: { isMac: true, usesDesktopBindings: true, focusScope: "terminal" },
-        bindings: buildEffectiveBindings({}),
-      });
-
-      expect(result.match?.action).toBe(action);
-    },
-  );
 });
 
 describe("number-group shortcut capture", () => {

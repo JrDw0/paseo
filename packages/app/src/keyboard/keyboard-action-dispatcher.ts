@@ -5,8 +5,6 @@ export type WorkspacePanelPlacement = "supporting" | "side-pane" | "focused-pane
 
 export type KeyboardActionId =
   | "agent.interrupt"
-  | "agent.model.open"
-  | "agent.model.pick-index"
   | "message-input.focus"
   | "message-input.send"
   | "message-input.dictation-toggle"
@@ -15,6 +13,8 @@ export type KeyboardActionId =
   | "message-input.voice-toggle"
   | "message-input.voice-mute-toggle"
   | "message-input.mode-cycle"
+  | "message-input.model-toggle"
+  | "message-input.effort-cycle"
   | "workspace.agent.new"
   | "workspace.tab.menu.open"
   | "workspace.tab.target.agent"
@@ -61,8 +61,6 @@ export type KeyboardActionId =
 
 export type KeyboardActionDefinition =
   | { id: "agent.interrupt"; scope: KeyboardActionScope }
-  | { id: "agent.model.open"; scope: KeyboardActionScope }
-  | { id: "agent.model.pick-index"; scope: KeyboardActionScope; index: number }
   | { id: "message-input.focus"; scope: KeyboardActionScope }
   | { id: "message-input.send"; scope: KeyboardActionScope }
   | { id: "message-input.dictation-toggle"; scope: KeyboardActionScope }
@@ -71,6 +69,8 @@ export type KeyboardActionDefinition =
   | { id: "message-input.voice-toggle"; scope: KeyboardActionScope }
   | { id: "message-input.voice-mute-toggle"; scope: KeyboardActionScope }
   | { id: "message-input.mode-cycle"; scope: KeyboardActionScope }
+  | { id: "message-input.model-toggle"; scope: KeyboardActionScope }
+  | { id: "message-input.effort-cycle"; scope: KeyboardActionScope }
   | { id: "workspace.agent.new"; scope: KeyboardActionScope }
   | { id: "workspace.tab.menu.open"; scope: KeyboardActionScope }
   | { id: "workspace.tab.target.agent"; scope: KeyboardActionScope }

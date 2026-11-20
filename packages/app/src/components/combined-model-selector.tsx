@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Pressable, Text, View, type PressableStateCallbackType } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
@@ -9,8 +9,6 @@ import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { Combobox, type ComboboxOption, type ComboboxProps } from "@/components/ui/combobox";
 import { ModelBrowser, ModelProviderGlyph, useModelBrowser } from "@/components/model-browser";
 import { resolveModelBrowserScrolling } from "@/components/model-browser-view";
-import { useModelSelectorShortcuts } from "@/components/use-model-selector-shortcuts";
-import { useComposerKeyboardScope } from "@/composer/keyboard-scope";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { isNative, isWeb } from "@/constants/platform";
 import type { ProviderSelectorProvider } from "@/provider-selection/provider-selection";
@@ -21,7 +19,10 @@ import {
   type ToolbarGlyph,
 } from "@/components/ui/control-geometry";
 
+import { useKeyboardToggle, type KeyboardToggleAction } from "@/hooks/use-keyboard-toggle";
+
 const EMPTY_COMBOBOX_OPTIONS: ComboboxOption[] = [];
+const DEFAULT_TRIGGER_DECORATION = { showCaret: true, tooltip: undefined };
 const ThemedLoadingSpinner = withUnistyles(LoadingSpinner);
 
 const foregroundMutedMapping = (theme: Theme) => ({
@@ -49,6 +50,7 @@ interface CombinedModelSelectorProps {
     hovered: boolean;
     pressed: boolean;
   }) => React.ReactNode;
+  toggleAction?: KeyboardToggleAction;
   onOpen?: () => void;
   onClose?: () => void;
   onRetryProvider?: (provider: AgentProvider) => void;
@@ -69,6 +71,7 @@ interface CombinedModelSelectorProps {
   toolbar?: {
     glyph: ToolbarGlyph;
     showCaret: boolean;
+    tooltip?: ReactNode;
   };
 }
 
@@ -84,6 +87,7 @@ export function CombinedModelSelector({
   onCreateProfile,
   onEditProfile,
   renderTrigger,
+  toggleAction,
   onOpen,
   onClose,
   onRetryProvider,
@@ -101,9 +105,6 @@ export function CombinedModelSelector({
   const anchorRef = useRef<View>(null);
   const [isOpen, setIsOpen] = useState(false);
   const [isContentReady, setIsContentReady] = useState(isWeb);
-  // A shortcut-opened panel lists every model instead of the provider drill-down,
-  // and grows to the rows its digits can address; a mouse-opened panel is unchanged.
-  const [openedByShortcut, setOpenedByShortcut] = useState(false);
   const browser = useModelBrowser({
     providers,
     selectedProvider,
@@ -112,8 +113,7 @@ export function CombinedModelSelector({
     profiles,
     serverId,
   });
-  const { prepareToOpen, reset, showAll } = browser;
-  const { isActiveComposer } = useComposerKeyboardScope();
+  const { prepareToOpen, reset } = browser;
 
   const handleOpenChange = useCallback(
     (open: boolean) => {
@@ -123,19 +123,11 @@ export function CombinedModelSelector({
         onOpen?.();
         return;
       }
-      setOpenedByShortcut(false);
       reset();
       onClose?.();
     },
     [onClose, onOpen, prepareToOpen, reset],
   );
-
-  const openFromShortcut = useCallback(() => {
-    setOpenedByShortcut(true);
-    setIsOpen(true);
-    showAll();
-    onOpen?.();
-  }, [onOpen, showAll]);
 
   const handleSelect = useCallback(
     (provider: string, modelId: string) => {
@@ -144,21 +136,6 @@ export function CombinedModelSelector({
     },
     [handleOpenChange, onSelect],
   );
-
-  const { desktopFixedHeight } = useModelSelectorShortcuts({
-    providers,
-    isLoading,
-    disabled,
-    isOpen,
-    isActiveComposer,
-    view: browser.view,
-    searchQuery: browser.searchQuery,
-    showAllRows: openedByShortcut,
-    desktopFixedHeight: browser.desktopFixedHeight,
-    open: openFromShortcut,
-    close: () => handleOpenChange(false),
-    onSelectModel: handleSelect,
-  });
 
   useEffect(() => {
     if (isWeb) return () => {};
@@ -175,6 +152,14 @@ export function CombinedModelSelector({
   const handleTriggerPress = useCallback(() => {
     handleOpenChange(!isOpen);
   }, [handleOpenChange, isOpen]);
+
+  useKeyboardToggle({
+    action: toggleAction,
+    disabled,
+    open: isOpen,
+    searchFocused: browser.isSearchFocused,
+    onToggle: handleTriggerPress,
+  });
 
   const triggerStyle = useCallback(
     ({ pressed, hovered }: PressableStateCallbackType & { hovered?: boolean }) => {
@@ -237,8 +222,6 @@ export function CombinedModelSelector({
       onRetryProvider={onRetryProvider}
       isRetryingProvider={isRetryingProvider}
       scrolling={modelBrowserScrolling}
-      expandAllRows={openedByShortcut}
-      showRowShortcutBadges={!isCompact}
     />
   ) : (
     <View style={styles.sheetLoadingState}>
@@ -246,6 +229,8 @@ export function CombinedModelSelector({
       <Text style={styles.sheetLoadingText}>{t("modelSelector.loadingSelector")}</Text>
     </View>
   );
+
+  const { showCaret, tooltip } = toolbar ?? DEFAULT_TRIGGER_DECORATION;
 
   return (
     <>
@@ -285,7 +270,8 @@ export function CombinedModelSelector({
             model: browser.selectedModelLabel,
           })}
           testID="combined-model-selector"
-          chevron={toolbar?.showCaret === false ? null : undefined}
+          chevron={showCaret === false ? null : undefined}
+          tooltip={tooltip}
         >
           {selectedProvider.trim().length > 0 ? (
             <View style={toolbar ? styles.toolbarGlyph : styles.glyph}>
@@ -313,7 +299,7 @@ export function CombinedModelSelector({
         desktopPlacement={desktopPlacement}
         desktopMinWidth={desktopMinWidth}
         desktopLockWidth
-        desktopFixedHeight={desktopFixedHeight}
+        desktopFixedHeight={browser.desktopFixedHeight}
         desktopChildrenScrollEnabled={false}
         header={browser.header}
         mobileChildrenScrollEnabled={!browser.isProviderView || !isNative}

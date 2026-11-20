@@ -371,7 +371,7 @@ describe("Electron guest source through shared resolution", () => {
         keyUp() {},
         blur() {},
         commandCenterOpen: () => false,
-        modelSelectorOpen: () => false,
+        subscribeCommandCenter: () => () => {},
       },
     );
     receive({

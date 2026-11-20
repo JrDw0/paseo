@@ -10,7 +10,6 @@ import {
 } from "@getpaseo/client/internal/daemon-client";
 import type { HostProfile } from "@/types/host-connection";
 import { buildDaemonWebSocketUrl } from "@/utils/daemon-endpoints";
-import { openExternalUrl } from "@/utils/open-external-url";
 import { isNative, isWeb } from "@/constants/platform";
 import { i18n } from "@/i18n/i18next";
 import {
@@ -75,6 +74,8 @@ interface DownloadState {
       mimeType: string | null;
       error: string | null;
     }>;
+    /** Test seam for the web endpoint path; the app always uses `fetch`. */
+    fetchFile?: typeof fetch;
   }) => Promise<void>;
 
   updateProgress: (id: string, progress: DownloadProgress) => void;
@@ -123,6 +124,7 @@ export const useDownloadStore = create<DownloadState>()((set, get) => ({
     daemonProfile,
     activeConnectionId,
     requestFileDownloadToken,
+    fetchFile = fetch,
   }) => {
     const id = generateDownloadId();
     const download: Download = {
@@ -162,6 +164,7 @@ export const useDownloadStore = create<DownloadState>()((set, get) => ({
           downloadTarget,
           signal: controller.signal,
           requestFileDownloadToken,
+          fetchFile,
         });
         return;
       }
@@ -440,10 +443,7 @@ async function streamFileDownload(params: {
         },
       });
       assertCompleteTransfer(result.receivedBytes, result.size);
-      const blob = new Blob(chunks, { type: result.mime });
-      const url = URL.createObjectURL(blob);
-      triggerBrowserDownload(url, fileName);
-      setTimeout(() => URL.revokeObjectURL(url), 0);
+      saveBrowserBlob(new Blob(chunks, { type: result.mime }), fileName);
       return stop({ uri: null, mimeType: result.mime });
     }
 
@@ -682,6 +682,7 @@ async function downloadViaHttpEndpoint(params: {
   /** Caller has already resolved a direct TCP target. */
   downloadTarget: DownloadTarget;
   signal: AbortSignal;
+  fetchFile: typeof fetch;
   requestFileDownloadToken: (path: string) => Promise<{
     token: string | null;
     fileName: string | null;
@@ -689,7 +690,8 @@ async function downloadViaHttpEndpoint(params: {
     error: string | null;
   }>;
 }): Promise<void> {
-  const { id, fileName, path, downloadTarget, signal, requestFileDownloadToken } = params;
+  const { id, fileName, path, downloadTarget, signal, requestFileDownloadToken, fetchFile } =
+    params;
 
   const tokenResponse = await requestFileDownloadToken(path);
   if (signal.aborted) {
@@ -700,21 +702,48 @@ async function downloadViaHttpEndpoint(params: {
   }
 
   const resolvedFileName = tokenResponse.fileName ?? fileName;
-  const downloadUrl = buildDownloadUrl(
-    downloadTarget.baseUrl,
-    tokenResponse.token,
-    downloadTarget.authCredentials,
-  );
+  const downloadUrl = buildDownloadUrl(downloadTarget.baseUrl, tokenResponse.token);
 
-  // The browser owns delivery from here, including any failure the endpoint
-  // reports. Tokens are single-use, so there is no check we could run first.
-  triggerBrowserDownload(downloadUrl, resolvedFileName);
+  // Only web reaches this transport (see `chooseDownloadTransport`), so fetch the
+  // bytes instead of pointing the window at the URL. A link would navigate the
+  // whole app away and let a proxy's 401 or 404 page replace it.
+  const file = await fetchDownload(fetchFile, downloadUrl, downloadTarget.authHeader);
+  saveBrowserBlob(file, resolvedFileName);
   useDownloadStore.getState().completeDownload(id, { mimeType: tokenResponse.mimeType });
+}
+
+/**
+ * Reads the endpoint response into a Blob. Cookies go along because the host's WebSocket
+ * handshake sends them too, so a proxy in front of the host lets the download through.
+ * Redirects are refused: a proxy that redirects to a login page would be saved as the file.
+ */
+async function fetchDownload(
+  fetchFile: typeof fetch,
+  url: string,
+  authHeader: string | null,
+): Promise<Blob> {
+  const headers = authHeader ? { Authorization: authHeader } : undefined;
+  let response: Response;
+  try {
+    response = await fetchFile(url, { credentials: "include", redirect: "error", headers });
+  } catch {
+    throw new Error(i18n.t("downloads.failed"));
+  }
+  if (!response.ok) {
+    throw new Error(i18n.t("downloads.httpFailed", { status: response.status }));
+  }
+  try {
+    // The body streams after the headers, so the connection can still drop here.
+    return await response.blob();
+  } catch {
+    throw new Error(i18n.t("downloads.failed"));
+  }
 }
 
 interface DownloadTarget {
   baseUrl: string;
-  authCredentials: { username: string; password: string } | null;
+  /** `Basic …`, carried as a request header: a fetch URL cannot hold credentials. */
+  authHeader: string | null;
 }
 
 /**
@@ -747,43 +776,36 @@ function resolveDaemonDownloadTarget(
     parsed.protocol = "https:";
   }
 
-  let authCredentials: { username: string; password: string } | null = null;
+  let authHeader: string | null = null;
   if (parsed.username || parsed.password) {
-    authCredentials = {
-      username: decodeURIComponent(parsed.username),
-      password: decodeURIComponent(parsed.password),
-    };
+    const username = decodeURIComponent(parsed.username);
+    const password = decodeURIComponent(parsed.password);
+    authHeader = `Basic ${btoa(`${username}:${password}`)}`;
     parsed.username = "";
     parsed.password = "";
   }
 
   parsed.pathname = parsed.pathname.replace(/\/ws\/?$/, "/");
 
-  return { baseUrl: parsed.origin, authCredentials };
+  return { baseUrl: parsed.origin, authHeader };
 }
 
-function buildDownloadUrl(
-  baseUrl: string,
-  token: string,
-  authCredentials: { username: string; password: string } | null,
-): string {
+function buildDownloadUrl(baseUrl: string, token: string): string {
   const url = new URL("/api/files/download", baseUrl);
   url.searchParams.set("token", token);
-  if (authCredentials) {
-    url.username = authCredentials.username;
-    url.password = authCredentials.password;
-  }
   return url.toString();
 }
 
-function triggerBrowserDownload(url: string, fileName: string) {
+/**
+ * Hands a Blob to the browser's download flow. The URL is revoked late on purpose: the
+ * browser may still be reading the blob while its save prompt sits open.
+ */
+function saveBrowserBlob(file: Blob, fileName: string) {
   if (typeof document === "undefined") {
-    if (typeof window !== "undefined") {
-      void openExternalUrl(url);
-    }
     return;
   }
 
+  const url = URL.createObjectURL(file);
   const link = document.createElement("a");
   link.href = url;
   link.download = fileName;
@@ -791,6 +813,7 @@ function triggerBrowserDownload(url: string, fileName: string) {
   document.body.appendChild(link);
   link.click();
   link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 /**

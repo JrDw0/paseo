@@ -2,7 +2,6 @@ export type KeyboardFocusScope =
   | "terminal"
   | "message-input"
   | "command-center"
-  | "model-sheet"
   | "editable"
   | "browser"
   | "other";
@@ -15,13 +14,13 @@ export type MessageInputKeyboardActionKind =
   | "dictation-confirm"
   | "voice-toggle"
   | "voice-mute-toggle"
-  | "mode-cycle";
+  | "mode-cycle"
+  | "model-toggle"
+  | "effort-cycle";
 
 export type KeyboardActionId =
   | "agent.interrupt"
   | "agent.new"
-  | "agent.model.open"
-  | "agent.model.pick.index"
   | "workspace.tab.menu.open"
   | "workspace.tab.target.agent"
   | "workspace.tab.target.browser"
