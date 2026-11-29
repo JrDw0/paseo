@@ -95,12 +95,10 @@ interface PromptForDiffInput {
 export function createGitMetadataGenerator(deps: {
   workspaceGitService: GitMetadataDiffSource;
   generation: StructuredTextGeneration;
-  // Host-wide wording (`agents.metadataGeneration` in ~/.paseo/config.json). Read
-  // per call so `paseo reload` takes effect without rebuilding the generator.
-  readDaemonConfig?: () => StructuredGenerationDaemonConfig;
   logger: GitMetadataLogger;
+  readHostInstructions?: () => string | undefined;
 }): GitMetadataGenerator {
-  const { workspaceGitService, generation, readDaemonConfig, logger } = deps;
+  const { workspaceGitService, generation, logger, readHostInstructions } = deps;
 
   async function generateOrFallback<T>(
     request: StructuredTextGenerationRequest<T>,
@@ -132,7 +130,7 @@ export function createGitMetadataGenerator(deps: {
     return buildMetadataPrompt({
       cwd: input.cwd,
       workspaceGitService,
-      global: readDaemonConfig?.().metadataGeneration,
+      hostInstructions: readHostInstructions?.(),
       contract: input.contract,
       styles: [{ configKey: input.styleConfigKey, default: input.styleDefault }],
       after: [

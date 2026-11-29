@@ -40,7 +40,7 @@ Every failure is written to `$PASEO_HOME/daemon.log` (`~/.paseo/daemon.log` by d
 
 ## Choose a model
 
-Open **Settings → Host → Metadata** and select **Automatic** or **Manual**. In Manual mode, pick the model Paseo uses. Choosing a model replaces the first entry in `agents.metadataGeneration.providers` and preserves the rest of the list. Switching back to Automatic clears the list.
+Open **Settings → Host → Workspaces** and select **Automatic** or **Manual**. In Manual mode, pick the model Paseo uses. Choosing a model replaces the first entry in `agents.metadataGeneration.providers` and preserves the rest of the list. Switching back to Automatic clears the list.
 
 ## Configure a custom fallback order
 
@@ -65,11 +65,27 @@ Each entry accepts:
 - `model` (optional) — a specific model id. Omit it to use that provider's default model.
 - `thinkingOptionId` (optional) — a reasoning/thinking level for models that support one. Falls back to the model's default if the value isn't valid for that model.
 
-The Settings screen replaces only the first entry and preserves the rest of a custom list. Run `paseo reload` after editing the file.
+The Settings screen replaces only the first entry and preserves the rest of a custom list. Restart the daemon after editing the file directly.
 
-## Customize the wording
+## Host-wide instructions
 
-Two scopes, same key shape. Per repository, a `paseo.json` file at your repo root — Paseo reads it from the committed version of the base branch, the same way it reads worktree config.
+To guide all metadata generated on a host, open **Settings → Host → Workspaces** and edit **Instructions** under **Metadata generation**, or set `agents.metadataGeneration.instructions` in `~/.paseo/config.json`.
+
+```json
+{
+  "agents": {
+    "metadataGeneration": {
+      "instructions": "Write in Simplified Chinese. Keep phrasing consistent across titles and commits. Do not use em dashes."
+    }
+  }
+}
+```
+
+Host instructions apply to workspace titles, branch names, commit messages, and pull request drafts alongside Paseo's default styles. Leave the field empty to use the defaults only. If a project sets its own `paseo.json` style instructions, both apply and the project style takes precedence when they conflict. Functional requirements (valid git branch names and JSON output format) always apply.
+
+## Per-project instructions
+
+You can steer the wording of each kind of metadata per repository with a `paseo.json` file at your repo root. Paseo reads it from the committed version of the base branch, the same way it reads worktree config.
 
 ```json
 {
@@ -82,23 +98,4 @@ Two scopes, same key shape. Per repository, a `paseo.json` file at your repo roo
 }
 ```
 
-Host-wide, the same keys sit beside `providers` in `agents.metadataGeneration` in `~/.paseo/config.json`, and apply to every repository that doesn't override them:
-
-```json
-{
-  "agents": {
-    "metadataGeneration": {
-      "providers": [{ "provider": "claude", "model": "claude-haiku-4-5-20251001" }],
-      "title": {
-        "instructions": "Write titles in Simplified Chinese, keeping PR numbers and file paths."
-      }
-    }
-  }
-}
-```
-
-Run `paseo reload` after editing either file.
-
-Each key is optional and resolved per metadata type: a repository that sets only `branchName` still gets your host-wide `title` instructions. Paseo takes the first scope with text — repo `paseo.json`, then `~/.paseo/config.json`, then its own default.
-
-Your instructions **replace** the default style for that metadata type — they are not appended to it — so your wording never competes with Paseo's defaults. Carry over the parts of the default you still want (length, case, which identifiers to keep). The functional requirements (what to produce and the output format) always apply and cannot be overridden.
+Each key is optional; only the ones you set are affected. Your instructions **replace** the default style for that metadata type — they are not appended to it — so your wording never competes with Paseo's defaults. The functional requirements (what to produce and the output format) always apply and cannot be overridden.

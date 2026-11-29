@@ -63,6 +63,8 @@ interface DownloadState {
     scopeId: string;
     fileName: string;
     path: string;
+    /** Root to read from when the file lives outside the workspace. */
+    cwd?: string;
     workspaceRoot: string;
     client: DaemonClient | null;
     daemonProfile: HostProfile | undefined;
@@ -119,6 +121,7 @@ export const useDownloadStore = create<DownloadState>()((set, get) => ({
     scopeId,
     fileName,
     path,
+    cwd,
     workspaceRoot,
     client,
     daemonProfile,
@@ -144,13 +147,15 @@ export const useDownloadStore = create<DownloadState>()((set, get) => ({
     const controller = new AbortController();
     downloadControllers.set(id, controller);
 
+    const root = cwd ?? workspaceRoot;
+
     try {
       const downloadTarget = resolveDaemonDownloadTarget(daemonProfile, activeConnectionId);
       const choice = chooseDownloadTransport({
         isNative,
         hasDirectTarget: downloadTarget !== null,
         hasClient: client !== null,
-        hasWorkspaceRoot: workspaceRoot.length > 0,
+        hasWorkspaceRoot: root.length > 0,
       });
       if (choice.errorKey) {
         throw new Error(i18n.t(choice.errorKey));
@@ -169,7 +174,7 @@ export const useDownloadStore = create<DownloadState>()((set, get) => ({
         return;
       }
 
-      await downloadViaSessionStream({ id, fileName, path, client: client!, workspaceRoot });
+      await downloadViaSessionStream({ id, fileName, path, client: client!, workspaceRoot: root });
     } catch (error) {
       const message = describeDownloadError(error);
       console.warn("[DownloadStore] Download failed:", error, message);
